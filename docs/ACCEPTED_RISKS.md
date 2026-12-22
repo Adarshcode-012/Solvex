@@ -2,7 +2,7 @@
 
 ## ChromaDB 1.5.9 advisories
 
-These advisories have no fix version reported by `pip-audit`. SolveX uses
+The earlier `pip-audit` report listed no fix version for these advisories. Recheck before release. SolveX uses
 `chromadb.PersistentClient` in-process in `backend/memory/brain.py`; it does not
 start or connect to a Chroma server. The affected HTTP API and server-side RBAC
 paths are therefore not reachable in the current deployment. Keep Chroma
@@ -28,3 +28,13 @@ LiteLLM's Python `acompletion` library function and does not run or configure a
 LiteLLM proxy server, its internal-user authentication, or its MCP stdio
 endpoint. No proxy-specific mitigation is needed; reassess this risk before
 deploying a LiteLLM proxy. The library dependency remains at 1.96.2.
+
+## orjson 3.13.0 review, 2026-12-21
+
+The availability of a newer fixed release remains unverified. Check the [PyPI release history](https://pypi.org/project/orjson/#history) and clean dependency resolution before release. The following entries are a temporary audit exception for the current library-only configuration.
+
+- [PYSEC-2026-4403](https://osv.dev/vulnerability/PYSEC-2026-4403) affects decoded object keys. Starlette request bodies and agent output use standard Python JSON. SolveX does not run the LiteLLM proxy endpoints that decode HTTP bodies with orjson.
+- [PYSEC-2026-4405](https://osv.dev/vulnerability/PYSEC-2026-4405) involves released memoryviews. No such input is supplied by the application.
+- [PYSEC-2026-4404](https://osv.dev/vulnerability/PYSEC-2026-4404) and [PYSEC-2026-4406](https://osv.dev/vulnerability/PYSEC-2026-4406) affect serialization of strings followed by numbers and nested arrays. FastAPI responses, Redis cache values and SQLite job snapshots here do not explicitly select orjson. LangSmith internals can serialize trace data with orjson. User-influenced data may reach dependencies, so indirect exposure cannot be ruled out.
+
+Keep LangSmith tracing, external callbacks and the LiteLLM proxy disabled. Bound incoming bodies. Reassess before enabling those features or changing serializers. Check upstream on every dependency update and remove these exceptions as soon as a patched build is available. The audit script reads these IDs as explicit ignores.
