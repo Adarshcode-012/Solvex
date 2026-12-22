@@ -14,7 +14,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
           background: '#161821',
           color: '#e2e4f0',
           border: '1px solid #252738',
-          fontFamily: 'Inter, sans-serif',
+          fontFamily: 'system-ui, sans-serif',
           fontSize: '13px',
         },
         error: {

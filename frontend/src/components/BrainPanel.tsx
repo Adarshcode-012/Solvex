@@ -7,7 +7,7 @@ import { useSolveStore } from '@/store/useSolveStore'
 import type { BrainStats, TemporalInsights } from '@/types'
 
 export function BrainPanel() {
-  const { setShowBrainPanel } = useSolveStore()
+  const { aiConfig, setShowBrainPanel } = useSolveStore()
   const [stats,    setStats]    = useState<BrainStats | null>(null)
   const [temporal, setTemporal] = useState<TemporalInsights | null>(null)
   const [loading,  setLoading]  = useState(true)
@@ -32,16 +32,16 @@ export function BrainPanel() {
   }
 
   return (
-    <div className="fixed right-0 top-[52px] bottom-0 w-[300px] bg-surface border-l border-border2 z-40 flex flex-col">
+    <div className="h-dvh flex flex-col">
       <div className="flex items-center justify-between px-4 py-3 border-b border-border">
-        <span className="text-[11px] font-bold tracking-[1.5px] uppercase text-mid flex items-center gap-2">
-          🧠 Brain Memory
+        <span className="text-lg font-semibold flex items-center gap-2">
+          Memory
         </span>
         <div className="flex gap-2">
-          <button onClick={handleReset} className="text-dim hover:text-red transition-colors" title="Reset memory">
+          {!aiConfig?.jobs_only && <button onClick={handleReset} className="text-dim hover:text-red transition-colors" title="Reset memory">
             <RotateCcw size={13} />
-          </button>
-          <button onClick={() => setShowBrainPanel(false)} className="text-dim hover:text-mid transition-colors">
+          </button>}
+          <button aria-label="Close memory" onClick={() => setShowBrainPanel(false)} className="text-dim hover:text-mid transition-colors">
             <X size={16} />
           </button>
         </div>
@@ -53,7 +53,7 @@ export function BrainPanel() {
             key={t}
             onClick={() => setTab(t)}
             className={clsx(
-              'flex-1 py-2 text-[10px] font-bold uppercase tracking-wider transition-colors capitalize',
+              'flex-1 py-2 text-sm font-semibold transition-colors capitalize',
               tab === t ? 'text-accent border-b-2 border-accent' : 'text-dim hover:text-mid'
             )}
           >
@@ -69,6 +69,7 @@ export function BrainPanel() {
           </div>
         ) : (
           <>
+            {!stats && tab !== 'insights' && <p className="text-sm text-dim">No memory data available.</p>}
             {tab === 'stats' && stats && (
               <div className="space-y-4">
                 <div className="grid grid-cols-2 gap-3">
@@ -79,7 +80,7 @@ export function BrainPanel() {
                     { label: 'Patterns', value: stats.patterns_learned, color: 'text-purple' },
                   ].map((s) => (
                     <div key={s.label} className="bg-surface2 border border-border rounded-xl p-3">
-                      <div className="text-[9px] uppercase tracking-widest text-dim mb-1">{s.label}</div>
+                      <div className="text-xs text-dim mb-1">{s.label}</div>
                       <div className={clsx('text-xl font-bold font-mono', s.color)}>{s.value}</div>
                     </div>
                   ))}
@@ -87,20 +88,20 @@ export function BrainPanel() {
 
                 {temporal && (
                   <div className="bg-surface2 border border-border rounded-xl p-3">
-                    <div className="text-[9px] uppercase tracking-widest text-dim mb-1">Avg Iterations</div>
+                    <div className="text-xs text-dim mb-1">Avg Iterations</div>
                     <div className="text-xl font-bold font-mono text-blue">{temporal.avg_iterations}</div>
-                    <p className="text-[10px] text-dim mt-1">{temporal.message}</p>
+                    <p className="text-xs text-dim mt-1">{temporal.message}</p>
                   </div>
                 )}
 
                 {Object.keys(stats.languages_used).length > 0 && (
                   <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-dim mb-2">Languages</div>
+                    <div className="text-sm font-semibold text-dim mb-2">Languages</div>
                     <div className="space-y-1.5">
                       {Object.entries(stats.languages_used).map(([lang, count]) => (
                         <div key={lang} className="flex items-center justify-between">
-                          <span className="font-mono text-[11px] text-mid capitalize">{lang}</span>
-                          <span className="font-mono text-[11px] text-accent">{count}</span>
+                          <span className="font-mono text-sm text-mid capitalize">{lang}</span>
+                          <span className="font-mono text-sm text-accent">{count}</span>
                         </div>
                       ))}
                     </div>
@@ -109,11 +110,11 @@ export function BrainPanel() {
 
                 {temporal?.by_category && Object.keys(temporal.by_category).length > 0 && (
                   <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-dim mb-2">By Category</div>
+                    <div className="text-sm font-semibold text-dim mb-2">By Category</div>
                     <div className="space-y-2">
                       {Object.entries(temporal.by_category).map(([cat, data]) => (
                         <div key={cat}>
-                          <div className="flex justify-between text-[10px] mb-1">
+                          <div className="flex justify-between text-xs mb-1">
                             <span className="text-mid truncate max-w-[160px]">{cat}</span>
                             <span className="text-dim">{data.passed}/{data.total}</span>
                           </div>
@@ -138,7 +139,7 @@ export function BrainPanel() {
                 ) : (
                   stats.recent_solves.map((s, i) => (
                     <div key={i} className="bg-surface2 border border-border rounded-xl p-3">
-                      <p className="text-[11px] text-[#e2e4f0] leading-snug mb-1.5 line-clamp-2">{s.problem}…</p>
+                      <p className="text-sm text-slate-900 leading-snug mb-1.5 line-clamp-2">{s.problem}…</p>
                       <div className="flex flex-wrap gap-1.5">
                         <span className={clsx('badge text-[9px]', s.passed ? 'badge-green' : 'badge-red')}>
                           {s.passed ? 'Passed' : 'Failed'}
@@ -157,13 +158,13 @@ export function BrainPanel() {
 
             {tab === 'insights' && (
               <div className="space-y-3">
-                <p className="text-[11px] text-dim leading-relaxed">
+                <p className="text-sm text-dim leading-relaxed">
                   These are the procedures each agent has learned and updated based on past solves.
                 </p>
                 <button
                   onClick={() =>
                     api.getTemporalInsights()
-                      .then((d) => toast(d.message, { icon: '📊' }))
+                      .then((d) => toast(d.message))
                       .catch(() => {})
                   }
                   className="btn w-full text-center"
@@ -171,7 +172,7 @@ export function BrainPanel() {
                   View full temporal report
                 </button>
                 <div className="bg-surface2 border border-border rounded-xl p-3">
-                  <p className="text-[10px] text-dim leading-relaxed">
+                  <p className="text-xs text-dim leading-relaxed">
                     The brain automatically updates agent instructions after every solve.
                     After 50+ solves, agents develop unique reasoning styles specific to your problem patterns.
                   </p>

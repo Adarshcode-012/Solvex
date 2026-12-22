@@ -1,3 +1,4 @@
+export type Provider = 'gemini' | 'anthropic' | 'openai'
 export type Language = 'python' | 'cpp' | 'java'
 
 export type AiKey = 'claude' | 'gpt4o' | 'gpt4o_mini' | 'gemini'
@@ -90,6 +91,9 @@ export interface AgentAssignment {
 }
 
 export interface AiConfig {
+  byok?: boolean
+  byok_routes?: Partial<Record<AgentRole, Provider[]>>
+  jobs_only?: boolean
   keys_configured: number
   available:       Record<AiKey, boolean>
   auto_assignment: Record<AgentRole, AgentAssignment>
@@ -130,4 +134,8 @@ export interface HealthStatus {
   keys:        Record<AiKey, boolean>
   any_ai:      boolean
   judge0:      boolean
+}
+
+export function providerLabel(alias: string) {
+  return ({ gpt4o: 'OpenAI', gpt4o_mini: 'OpenAI', claude: 'Anthropic', gemini: 'Gemini', judge0: 'Judge0' } as Record<string, string>)[alias] ?? alias
 }

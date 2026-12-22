@@ -1,48 +1,27 @@
-import { clsx } from 'clsx'
+import { Search, Workflow, CodeXml, ScanEye, Scale, Check, LoaderCircle, CircleAlert } from 'lucide-react'
+import { providerLabel } from '@/types'
 import { useSolveStore } from '@/store/useSolveStore'
 
-export function PipelineBar() {
-  const { pipelineSteps, solving, result } = useSolveStore()
-  const judgeUnavailable = result?.status === 'unverified' || result?.status === 'judge_unavailable'
+const icons = { analyzer: Search, strategist: Workflow, coder: CodeXml, reviewer: ScanEye, judge: Scale }
 
+export function PipelineBar() {
+  const { pipelineSteps, result } = useSolveStore()
+  const unavailable = result?.status === 'unverified' || result?.status === 'judge_unavailable'
   return (
-    <div className="flex items-center gap-2 px-4 py-2 border-b border-border bg-surface overflow-x-auto shrink-0">
-      {pipelineSteps.map((step, i) => (
-        <div key={step.role} className="flex items-center gap-2">
-          <div
-            className={clsx(
-              'p-step text-[10px]',
-              step.status === 'active' && 'p-step-active',
-              step.status === 'done'   && 'p-step-done',
-              step.status === 'failed' && 'p-step-failed',
-              step.role === 'judge' && judgeUnavailable && 'border-yellow text-yellow bg-yellow/10'
-            )}
-          >
-            <span>{step.icon}</span>
-            <span>{step.label}</span>
-            {step.ai && step.status !== 'idle' && (
-              <span className="opacity-60 text-[9px]">· {step.ai}</span>
-            )}
-            {step.status === 'active' && solving && (
-              <span className="flex gap-0.5 ml-1">
-                {[0, 1, 2].map((i) => (
-                  <span
-                    key={i}
-                    className="w-1 h-1 rounded-full bg-accent"
-                    style={{ animation: `blink 1.2s ease-in-out ${i * 0.2}s infinite` }}
-                  />
-                ))}
-              </span>
-            )}
-            {step.role === 'judge' && judgeUnavailable && (
-              <span className="ml-1 text-[9px]">Not verified - Judge0 unavailable</span>
-            )}
-          </div>
-          {i < pipelineSteps.length - 1 && (
-            <span className="text-border2 text-xs">›</span>
-          )}
-        </div>
-      ))}
-    </div>
+    <ol className="pipeline" aria-label="Agent pipeline">
+      {pipelineSteps.map(step => {
+        const state = step.role === 'judge' && (unavailable || result?.verified === false) ? 'unverified' : step.status
+        const Icon = state === 'done' ? Check : state === 'active' ? LoaderCircle
+          : state === 'failed' || state === 'unverified' ? CircleAlert : icons[step.role]
+        return (
+          <li key={step.role} data-state={state}>
+            <span className="step-icon"><Icon size={17} className={state === 'active' ? 'animate-spin' : ''} /></span>
+            <span>{step.label}<span className="sr-only"> {state}</span>
+              {state === 'unverified' ? <small>{unavailable ? 'Unavailable' : 'Unverified'}</small> : step.ai && <small>{providerLabel(step.ai)}</small>}
+            </span>
+          </li>
+        )
+      })}
+    </ol>
   )
 }

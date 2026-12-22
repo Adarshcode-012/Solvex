@@ -3,94 +3,157 @@
 @tailwind utilities;
 
 @layer base {
-  * {
-    box-sizing: border-box;
-    margin: 0;
-    padding: 0;
-  }
-
-  html,
-  body,
-  #root {
-    height: 100%;
-    overflow: hidden;
-    background: #08090e;
-    color: #e2e4f0;
-  }
-
-  ::-webkit-scrollbar {
-    width: 5px;
-    height: 5px;
-  }
-  ::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  ::-webkit-scrollbar-thumb {
-    background: #2f3347;
-    border-radius: 3px;
-  }
-  ::-webkit-scrollbar-thumb:hover {
-    background: #818cf8;
-  }
+  body { @apply bg-bg text-[#19202b] antialiased; }
+  body:has(dialog[open]) { overflow: hidden; }
+  button, select { touch-action: manipulation; }
+  button { transition: background-color .16s, color .16s, transform .18s; }
+  button:enabled:active { transform: scale(.97); transition-duration: 65ms; }
+  button:disabled { cursor: default; opacity: .55; }
+  :focus-visible, .examples:focus-within { outline: 3px solid #76afff; outline-offset: 2px; }
+  svg { stroke-width: 1.8; flex-shrink: 0; }
+  * { scrollbar-width: thin; scrollbar-color: #ced4de transparent; }
 }
 
 @layer components {
-  .panel-divider {
-    @apply border-r border-border;
+  .toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: rgb(255 255 255 / .86);
+    backdrop-filter: blur(20px) saturate(160%);
+    box-shadow: 0 1px 0 #1627430d;
   }
-
-  .card {
-    @apply bg-surface2 border border-border rounded-xl overflow-hidden;
+  .toolbar-inner, .workspace { width: min(91%, 80rem); margin-inline: auto; }
+  .toolbar-inner { @apply flex items-center gap-3; height: 4.25rem; }
+  .brand { @apply flex items-center gap-2 mr-auto font-bold text-[1.375rem] tracking-[-.045em]; }
+  .toolbar button, .examples, .attachment {
+    @apply flex items-center gap-2 text-sm text-mid font-medium px-2 rounded-lg min-h-10;
   }
-
-  .card-header {
-    @apply flex items-center justify-between px-4 py-3 bg-surface border-b border-border;
+  .toolbar button:last-child { margin-right: -.5rem; }
+  .toolbar svg, .icon-button svg { width: 1.125rem; height: 1.125rem; }
+  .toolbar button:hover, .icon-button:enabled:hover, .examples:hover, .attachment:hover {
+    @apply text-accent bg-surface3;
   }
-
-  .card-title {
-    @apply text-[10px] font-bold tracking-[1.5px] uppercase text-mid flex items-center gap-2;
+  .workspace { @apply flex flex-col; height: calc(100dvh - 4.25rem); min-height: 41rem; padding-block: clamp(1.5rem, 4.5vh, 3.75rem); }
+  .workspace-heading { @apply flex justify-between items-center gap-4 flex-wrap; margin-bottom: 1.5rem; }
+  h1 { font-size: clamp(1.7rem, 2.45vw, 2.125rem); line-height: 1.16; font-weight: 650; letter-spacing: -.044em; }
+  .languages { @apply flex p-1 rounded-xl bg-[#e7eaef]; }
+  .languages button { @apply text-[.8125rem] font-medium text-mid rounded-lg; width: 4.7rem; min-height: 2rem; }
+  .languages button:hover { color: #131b28; }
+  .languages button[aria-pressed=true] { background: white; color: #19202b; box-shadow: 0 1px 4px #22365420, 0 0 0 1px #182a4105; }
+  .panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; flex: 1; min-height: 26rem; grid-template-rows: minmax(0, 1fr); }
+  .pane, .pipeline {
+    @apply bg-white border border-border rounded-2xl;
+    box-shadow: 0 2px 5px #18294004, 0 1px 2px #18294006;
   }
-
-  .badge {
-    @apply text-[10px] font-bold px-2.5 py-0.5 rounded-full;
+  .pane { @apply flex flex-col overflow-hidden relative; scroll-margin-top: 5rem; }
+  .pane-heading { @apply flex items-center justify-between border-b border-border px-5 shrink-0; min-height: 4rem; }
+  h2 { @apply flex items-center gap-2.5 font-semibold tracking-[-.02em]; }
+  h2 svg { @apply text-accent; width: 1.25rem; height: 1.25rem; }
+  .icon-button { @apply grid place-items-center w-10 h-10 rounded-lg text-dim; }
+  .icon-button:last-child { margin-right: -.5rem; }
+  .problem:focus-within:has(.cm-focused) { border-color: #84b3fc; box-shadow: 0 0 0 3px #247afe12; }
+  .statement, .output { flex: 1; min-height: 0; overflow: auto; }
+  .statement .cm-editor.cm-focused { outline: none; }
+  .statement .cm-scroller { font: 400 .975rem/1.7 system-ui, sans-serif; }
+  .statement .cm-content { padding: 1.25rem; }
+  .statement .cm-line { padding: 0; }
+  .statement .cm-placeholder { color: #758092; }
+  .actions { @apply flex items-center justify-between p-4 border-t border-border; }
+  .examples { @apply relative; }
+  .examples select { @apply absolute inset-0 opacity-0 w-full cursor-pointer; }
+  .attachment { @apply max-w-full mx-4 mb-2 self-start text-accent; }
+  .drop-target { @apply absolute inset-2 bg-[#eff6ff] border-2 border-dashed border-accent rounded-xl pointer-events-none text-accent grid place-items-center; }
+  .solve {
+    @apply flex items-center justify-center gap-2 text-sm font-semibold rounded-[.7rem] text-white px-5 min-h-11;
+    background: #1266e8;
+    box-shadow: inset 0 1px 0 #ffffff36, 0 2px 4px #0957bf22;
   }
-
-  .badge-green  { @apply bg-green/10  text-green; }
-  .badge-red    { @apply bg-red/10    text-red; }
+  .solve:hover { background: #095bcc; }
+  kbd { @apply ml-2 pl-3 border-l border-white/30 text-xs font-sans font-medium; }
+  .status { @apply flex items-center gap-2 text-[.8125rem] text-dim; }
+  .status::before { content: ''; background: #a0a9b7; width: .45rem; height: .45rem; border-radius: 50%; }
+  .status:not([data-state=Idle])::before { background: currentColor; }
+  [data-state=Solving], [data-state=active] { @apply text-accent; }
+  [data-state=Verified], [data-state=done] { @apply text-green; }
+  [data-state=Stopped], [data-state=failed] { @apply text-red; }
+  [data-state=Unverified], [data-state=unverified] { @apply text-yellow; }
+  .empty-state { @apply flex flex-col items-center justify-center text-center px-4 h-full; min-height: 19rem; padding-bottom: 2.5rem; }
+  .illustration { position: relative; width: min(100%, 21rem); display: grid; place-items: center; }
+  .illustration::before {
+    content: ''; position: absolute; inset: -12% 0;
+    background: radial-gradient(#bfd4ef .9px, transparent 1px) center / 14px 14px;
+    mask-image: radial-gradient(ellipse, black 15%, transparent 72%);
+  }
+  .illustration img { width: 12rem; position: relative; }
+  .empty-state h3 { @apply font-semibold tracking-tight text-lg mt-3; }
+  .empty-state p { @apply mt-1.5 text-sm text-dim leading-relaxed; max-width: 17rem; }
+  .pipeline { @apply flex items-center text-dim text-sm font-medium; margin-top: 1.25rem; padding: 1.4rem 3%; }
+  .pipeline li { @apply flex items-center gap-2.5; }
+  .pipeline li:not(:last-child) { flex: 1; }
+  .pipeline li:not(:last-child)::after { content: ''; height: 1px; background: #dde2ea; flex: 1; margin: 0 1.5vw; }
+  .step-icon { @apply grid place-items-center rounded-full bg-bg w-9 h-9; }
+  .pipeline small { display: block; font-weight: 400; }
+  .card { @apply bg-white border border-border rounded-xl overflow-hidden break-words; }
+  .card-header { @apply flex flex-wrap gap-2 items-center justify-between px-4 py-3 bg-surface2 border-b border-border; }
+  .card-title { @apply text-sm font-semibold flex items-center gap-2; }
+  .badge { @apply text-[.6875rem] font-semibold px-2 py-1 rounded-md; }
+  .badge-green { @apply bg-green/10 text-green; }
+  .badge-red { @apply bg-red/10 text-red; }
   .badge-accent { @apply bg-accent/10 text-accent; }
   .badge-yellow { @apply bg-yellow/10 text-yellow; }
   .badge-purple { @apply bg-purple/10 text-purple; }
+  .btn { @apply px-3 py-2 rounded-lg border border-border2 text-mid text-xs font-semibold hover:text-accent; }
+  dialog { @apply m-auto text-inherit bg-white rounded-2xl shadow-2xl; width: min(26rem, 94vw); max-height: 90dvh; }
+  dialog::backdrop { background: #14243945; backdrop-filter: blur(4px); }
+  dialog.memory { @apply m-0 ml-auto rounded-none; max-height: 100dvh; width: min(23rem, 100vw); max-width: 100vw; }
+  dialog.explanation { width: min(44rem, 94vw); }
+  dialog button[aria-label]:has(svg), dialog button[aria-label="Close"], dialog button[title] { @apply grid place-items-center w-9 h-9 rounded-lg hover:bg-surface3 text-lg; }
+  dialog.config { width: min(30rem, 94vw); scroll-padding-block: 1rem 5rem; }
+  dialog input, dialog select { @apply rounded-lg border border-border bg-surface2; }
+}
 
-  .btn {
-    @apply px-3 py-1.5 rounded-lg border border-border2 bg-transparent text-mid
-           text-[11px] font-semibold cursor-pointer transition-all duration-150
-           hover:border-accent hover:text-accent font-sans;
-  }
-
-  .btn-primary {
-    @apply px-4 py-3 rounded-xl border-none
-           bg-gradient-to-r from-accent to-purple text-white
-           text-sm font-bold cursor-pointer transition-all duration-200
-           hover:-translate-y-0.5 hover:shadow-lg hover:shadow-accent/20
-           disabled:opacity-50 disabled:cursor-not-allowed disabled:translate-y-0
-           font-sans w-full;
-  }
-
-  .input-field {
-    @apply w-full bg-surface2 border border-border rounded-xl text-sm text-[#e2e4f0]
-           font-mono p-4 resize-none outline-none transition-colors duration-200
-           placeholder:text-dim focus:border-accent leading-relaxed;
-  }
-
-  .p-step {
-    @apply flex items-center gap-1.5 text-[10px] font-bold tracking-wide
-           uppercase whitespace-nowrap px-2.5 py-1 rounded-full border border-border2
-           text-dim transition-all duration-300;
-  }
-  .p-step-active {
-    @apply border-accent text-accent bg-accent/10
-           shadow-[0_0_12px_rgba(129,140,248,0.25)];
-  }
-  .p-step-done   { @apply border-green  text-green  bg-green/10; }
-  .p-step-failed { @apply border-red    text-red    bg-red/10; }
+@media (max-width: 960px) {
+  .pipeline li { flex-direction: column; flex: 1; text-align: center; min-width: 0; }
+  .pipeline li:not(:last-child)::after { display: none; }
+  .pipeline { align-items: flex-start; font-size: .75rem; }
+  .workspace, .toolbar-inner { width: 95%; }
+  kbd { display: none; }
+}
+@media (max-width: 760px) {
+  .toolbar-inner, .workspace { width: calc(100% - 2rem); }
+  .toolbar-inner { height: 3.75rem; gap: .25rem; }
+  .toolbar button { font-size: .8rem; gap: .35rem; }
+  .brand { font-size: 1.15rem; gap: .3rem; }
+  .brand img { width: 1.6rem; }
+  .workspace { height: auto; min-height: 0; }
+  .workspace-heading { margin-bottom: 1rem; }
+  .panes { display: flex; flex-direction: column; gap: 1rem; }
+  .problem { height: max(21rem, 47svh); }
+  .solution { min-height: 22rem; }
+  .pane-heading { min-height: 3.5rem; padding-inline: 1rem; }
+  .actions { padding: .75rem; }
+  .empty-state { padding-bottom: 1rem; }
+  .illustration img { width: 9rem; }
+  .pipeline { margin-top: 1rem; padding: 1rem .25rem; font-size: .65rem; overflow-wrap: anywhere; }
+  .pipeline small { font-size: .625rem; }
+}
+@media (max-width: 530px) {
+  .languages { width: 100%; }
+  .languages button { flex: 1; width: auto; min-height: 2.25rem; }
+  .toolbar button { padding-inline: .35rem; }
+  .toolbar button:last-child { margin-right: 0; }
+  .toolbar button span { max-width: 6rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  button:enabled:active { transform: none; }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .toolbar { background: white; backdrop-filter: none; }
+  dialog::backdrop { backdrop-filter: none; background: #17243399; }
+}
+@media (prefers-contrast: more) {
+  .pane, .pipeline, .languages, button { border: 1px solid currentColor; }
+  .text-dim, .pipeline, .statement .cm-placeholder { color: #303843; }
 }

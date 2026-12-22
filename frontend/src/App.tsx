@@ -1,55 +1,88 @@
-import { useEffect } from 'react'
-import { clsx } from 'clsx'
-import { TopBar }           from '@/components/TopBar'
-import { PipelineBar }      from '@/components/PipelineBar'
-import { InputPanel }       from '@/components/InputPanel'
-import { OutputPanel }      from '@/components/OutputPanel'
-import { BrainPanel }       from '@/components/BrainPanel'
+import { useEffect, useRef } from 'react'
+import { CodeXml } from 'lucide-react'
+import { Dialog } from '@/components/Dialog'
+import { TopBar } from '@/components/TopBar'
+import { PipelineBar } from '@/components/PipelineBar'
+import { InputPanel } from '@/components/InputPanel'
+import { OutputPanel } from '@/components/OutputPanel'
+import { BrainPanel } from '@/components/BrainPanel'
+import { AiConfigPanel } from '@/components/AiConfigPanel'
 import { ExplanationModal } from '@/components/ExplanationModal'
-import { useSolveStore }    from '@/store/useSolveStore'
-import { api }              from '@/utils/api'
+import { useSolveStore } from '@/store/useSolveStore'
+import { api } from '@/utils/api'
+import { credentials } from '@/utils/credentials'
+
+function GeminiModel() {
+  const { connectedProviders, solving } = useSolveStore()
+  if (!connectedProviders.includes('gemini')) return null
+  return (
+    <select aria-label="Gemini model" disabled={solving}
+      className="ml-auto max-[530px]:ml-0 bg-white border border-border2 rounded-lg h-10 px-3 text-sm font-medium"
+      defaultValue={credentials.flashEnabled() ? 'flash' : 'default'}
+      onChange={event => credentials.useFlash(event.target.value === 'flash')}>
+      <option value="default">Gemini 4 Hydrogen</option>
+      <option value="flash">Gemini 3.8 Flash</option>
+    </select>
+  )
+}
 
 export default function App() {
-  const { showBrainPanel, setAiConfig } = useSolveStore()
+  const { showBrainPanel, setShowBrainPanel, showAiPanel, setShowAiPanel, setAiConfig, language, setLanguage,
+    solving, result, error, rateLimitInfo } = useSolveStore()
+  const output = useRef<HTMLElement>(null)
+  const verified = result?.status === 'passed' && result.verified !== false
+  const status = solving ? 'Solving' : error?.startsWith('server_busy:') ? 'Busy' : error || rateLimitInfo ? 'Stopped'
+    : !result ? 'Idle' : verified ? 'Verified' : 'Unverified'
 
   useEffect(() => {
     api.getAiConfig().then(setAiConfig).catch(() => {})
   }, [setAiConfig])
 
+  useEffect(() => {
+    if (!solving || !output.current) return
+    output.current.scrollTop = 0
+    if (window.matchMedia('(max-width: 760px)').matches) output.current.scrollIntoView()
+  }, [solving])
+
   return (
-    <div className="flex flex-col h-full bg-bg overflow-hidden">
+    <>
       <TopBar />
-
-      <div className="flex flex-1 overflow-hidden relative">
-
-        <div className={clsx(
-          'flex flex-col border-r border-border transition-all duration-300',
-          showBrainPanel ? 'w-[calc(50%-150px)]' : 'w-1/2'
-        )}>
+      <main className="workspace">
+        <div className="workspace-heading">
+          <h1>Problem solver</h1>
+          <GeminiModel />
+          <div role="group" aria-label="Solution language" className="languages">
+            {(['python', 'cpp', 'java'] as const).map((lang, index) => (
+              <button key={lang} aria-pressed={lang === language} disabled={solving}
+                onClick={() => setLanguage(lang)}>
+                {['Python', 'C++', 'Java'][index]}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="panes">
           <InputPanel />
+          <section className="pane solution" ref={output} aria-label="Solution">
+            <div className="pane-heading">
+              <h2><CodeXml />Solution</h2>
+              <span className="status" role="status" data-state={status}>{status}</span>
+            </div>
+            <div className="output"><OutputPanel /></div>
+          </section>
         </div>
-
-        <div className={clsx(
-          'flex flex-col flex-1 overflow-hidden transition-all duration-300',
-          showBrainPanel ? 'mr-[300px]' : ''
-        )}>
-          <PipelineBar />
-
-          <div className="flex items-center justify-between px-4 py-2.5 border-b border-border bg-surface shrink-0">
-            <span className="text-[10px] font-bold tracking-[2px] uppercase text-dim">
-              Solution Output
-            </span>
-          </div>
-
-          <div className="flex-1 overflow-y-auto">
-            <OutputPanel />
-          </div>
-        </div>
-
-        {showBrainPanel && <BrainPanel />}
-      </div>
-
+        <PipelineBar />
+      </main>
+      {showBrainPanel && (
+        <Dialog title="Memory" variant="memory" close={() => setShowBrainPanel(false)}>
+          <BrainPanel />
+        </Dialog>
+      )}
+      {showAiPanel && (
+        <Dialog title="AI configuration" close={() => setShowAiPanel(false)}>
+          <AiConfigPanel onClose={() => setShowAiPanel(false)} />
+        </Dialog>
+      )}
       <ExplanationModal />
-    </div>
+    </>
   )
 }
