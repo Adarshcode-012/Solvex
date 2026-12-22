@@ -38,6 +38,9 @@ Thumbs.db
 
 # Logs
 *.log
+logs/
+scratch/
+.scratch/
 
 # local test and review files
 .pytest-*/
@@ -48,7 +51,7 @@ Thumbs.db
 /scripts/job_mutation_check.py
 /.audit-*/
 /.validation-*/
-.env.*
+.env*
 !.env.example
 
 # local editor and assistant settings

@@ -2,6 +2,6 @@ __pycache__/
 *.pyc
 .venv/
 venv/
-.env
+.env*
 memory/chroma_db/
 memory/data/

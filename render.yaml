@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: solvex-api
+    runtime: docker
+    rootDir: backend
+    region: singapore
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: BYOK_MODE
+        value: "true"
+      - key: MEMORY_BACKEND
+        value: json
+      - key: JUDGE_MAX_ITERATIONS
+        value: "3"
+      - key: LITELLM_LOCAL_MODEL_COST_MAP
+        value: "True"
+      - key: GUEST_SESSION_SECRET
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: RATE_LIMIT_STORAGE_URI
+        sync: false
+      - key: TRUSTED_PROXIES
+        sync: false
