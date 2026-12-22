@@ -14,6 +14,31 @@ def _response(text="ok"):
     )
 
 
+@pytest.mark.parametrize("text, reason, expected", [
+    (None, "stop", "ai_empty_response"),
+    ("   ", "stop", "ai_empty_response"),
+    ("print(", "length", "ai_output_limit"),
+    ("print(", "MAX_TOKENS", "ai_output_limit"),
+    (None, "no_choices", "ai_empty_response"),
+])
+def test_incomplete_output_is_never_marked_done(monkeypatch, text, reason, expected):
+    async def completion(**options):
+        assert "thinkingConfig" not in options
+        response = _response(text)
+        response.choices[0].finish_reason = reason
+        if reason == "no_choices":
+            response.choices.clear()
+        return response
+
+    monkeypatch.setattr(ai_router, "acompletion", completion)
+    monkeypatch.setattr(ai_router, "get_agent_model", lambda *_: ("gemini", "gemini/gemini-3.8-flash"))
+    events = []
+    with ai_router.ai_progress_scope(events.append), pytest.raises(ai_router.AIProviderError) as caught:
+        asyncio.run(ai_router.call_ai("coder", []))
+    assert caught.value.code == expected
+    assert [event["status"] for event in events] == ["started", "failed"]
+
+
 def test_call_timing_is_collected_with_role_and_seconds(monkeypatch):
     captured = {}
 

@@ -5,6 +5,7 @@ import hmac
 import json
 import secrets
 import uuid
+import time
 import ipaddress
 import platform
 from datetime import datetime, timedelta, timezone
@@ -12,6 +13,8 @@ from io import BytesIO
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request, Depends, Response
+from fastapi.exceptions import RequestValidationError
+from credentials import generation_credentials
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, field_validator
@@ -21,10 +24,11 @@ from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 
 from config import settings, _configured_worker_count
-from logger import log
+from logger import log, redact
 from utils import job_store
 from orchestrator import solve_problem
 from utils.ai_router import (
+    byok_routes,
     get_usage_stats,
     get_ai_config_summary,
     reset_usage_stats,
@@ -60,6 +64,7 @@ CSRF_COOKIE = "solvex_csrf"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 _redis_client = None
 _solve_jobs: dict[str, dict] = {}
+_local_retries: dict[str, tuple[float, str]] = {}
 _WINDOW_INCR_SCRIPT = "local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],ARGV[1]) end; return {n,redis.call('TTL',KEYS[1])}"
 _DAILY_INCR_SCRIPT = "local n=redis.call('INCR',KEYS[1]); local ttl=redis.call('TTL',KEYS[1]); if n==1 or ttl<0 then redis.call('EXPIREAT',KEYS[1],ARGV[1]); ttl=redis.call('TTL',KEYS[1]); end; return {n,ttl}"
 
@@ -116,9 +121,9 @@ def _new_guest_allowed(request: Request):
         count, ttl = _redis_window_hit(f"solvex:new-guest:{get_client_ip(request)}", 3600)
     except Exception as exc:
         if settings.app_env == "production":
-            log.error("rate_limit_redis_unavailable", path=request.url.path, error=str(exc))
+            log.error("rate_limit_redis_unavailable", path=request.url.path)
             raise HTTPException(503, "Rate limiting is temporarily unavailable.")
-        log.warning("RATE LIMIT WARNING: Redis unavailable; allowing guest creation in development", error=str(exc))
+        log.warning("RATE LIMIT WARNING: Redis unavailable; allowing guest creation in development")
         request.state.rate_limit_allow = True
         return
     if count > settings.new_guests_per_ip_per_hour:
@@ -126,6 +131,8 @@ def _new_guest_allowed(request: Request):
 
 
 def _consume_global_solve_cap(request: Request):
+    if settings.byok_mode:
+        return
     if getattr(request.state, "rate_limit_allow", False):
         return
     try:
@@ -138,9 +145,9 @@ def _consume_global_solve_cap(request: Request):
         count, ttl = client.eval(_DAILY_INCR_SCRIPT, 1, f"solvex:global-solves:{day}", int(tomorrow.timestamp()))
     except Exception as exc:
         if settings.app_env == "production":
-            log.error("rate_limit_redis_unavailable", path=request.url.path, error=str(exc))
+            log.error("rate_limit_redis_unavailable", path=request.url.path)
             raise HTTPException(503, "Rate limiting is temporarily unavailable.")
-        log.warning("RATE LIMIT WARNING: Redis unavailable; allowing solve in development", error=str(exc))
+        log.warning("RATE LIMIT WARNING: Redis unavailable; allowing solve in development")
         request.state.rate_limit_allow = True
         return
     if int(count) > settings.global_daily_solve_cap:
@@ -215,7 +222,8 @@ async def lifespan(app: FastAPI):
         log.info("ai_provider_key_status", provider=provider, status=status)
     configured = [provider for provider, status in key_statuses.items() if status == "configured"]
     log.info("ai_keys_loaded", configured=configured)
-    if not configured:
+    job_store.cleanup()
+    if not configured and not settings.byok_mode:
         log.error(
             "no_ai_provider_key_configured",
             msg="No valid AI provider key is configured. Health checks remain available; solve requests will return 503.",
@@ -232,9 +240,69 @@ app = FastAPI(
     description="5-Agent Agentic DSA Solver — Multi-AI + 4-Layer Brain",
     version="2.0.0",
     lifespan=lifespan,
+    openapi_url=None if settings.app_env == "production" else "/openapi.json",
 )
 
 app.state.limiter = limiter
+_solve_slot = asyncio.Semaphore(1)
+
+
+async def acquire_slot(request: Request):
+    if _solve_slot.locked():
+        log.info("solver_busy", request_id=request.state.request_id, path=request.url.path)
+        raise HTTPException(429, {
+            "code": "server_busy",
+            "message": "Another request is running. Your request was not queued.",
+        }, headers={"Retry-After": "10"})
+    await _solve_slot.acquire()
+
+
+async def synchronous_slot(request: Request):
+    await acquire_slot(request)
+    try:
+        yield
+    finally:
+        _solve_slot.release()
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request, exc):
+    return JSONResponse(status_code=422, content={"detail": "Invalid request. Check input and length."})
+
+
+class GenerationBounds:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] != "POST":
+            return await self.app(scope, receive, send)
+        path = scope["path"].rstrip("/")
+        public = settings.byok_mode and settings.app_env == "production"
+        if public and path in {"/solve", "/solve-image", "/explain", "/brain/reset"}:
+            return await JSONResponse({"detail": "Not found."}, 404)(scope, receive, send)
+        if path not in {"/solve", "/solve/jobs", "/solve-image", "/explain"}:
+            return await self.app(scope, receive, send)
+
+        limit = 10 * 1024 * 1024 if path == "/solve-image" else 1024 * 1024
+        length = Request(scope).headers.get("content-length", "0")
+        if not length.isascii() or not length.isdigit() or len(length) > 12 or int(length) > limit:
+            return await JSONResponse({"detail": "Request too large."}, 413)(scope, receive, send)
+
+        async def bounded_receive():
+            nonlocal limit
+            message = await receive()
+            limit -= len(message.get("body", b""))
+            if limit < 0:
+                raise HTTPException(413, "Request too large.")
+            return message
+
+        await self.app(scope, bounded_receive, send)
+
+
+app.add_middleware(GenerationBounds)
+
+
 @app.exception_handler(RateLimitExceeded)
 async def rate_limit_exception_handler(request: Request, exc: RateLimitExceeded):
     response = JSONResponse(status_code=429, content={"detail": {"error": "rate_limit", "message": "Rate limit exceeded."}})
@@ -255,9 +323,9 @@ async def require_redis_for_protected_endpoints(request: Request, call_next):
             )
         except Exception as exc:
             if settings.app_env == "production":
-                log.error("admin_rate_limit_redis_unavailable", path=request.url.path, error=str(exc))
+                log.error("admin_rate_limit_redis_unavailable", path=request.url.path)
                 return JSONResponse(status_code=503, content={"detail": "Admin rate limiting is temporarily unavailable."})
-            log.warning("ADMIN RATE LIMIT WARNING: Redis unavailable; allowing request in development", path=request.url.path, error=str(exc))
+            log.warning("ADMIN RATE LIMIT WARNING: Redis unavailable; allowing request in development", path=request.url.path)
         else:
             if count > 10:
                 return JSONResponse(
@@ -265,7 +333,7 @@ async def require_redis_for_protected_endpoints(request: Request, call_next):
                     content={"detail": "Admin request limit exceeded."},
                     headers={"Retry-After": str(ttl)},
                 )
-    if request.url.path not in {"/solve", "/solve-image", "/explain"}:
+    if request.url.path not in {"/solve", "/solve/jobs", "/solve-image", "/explain"}:
         return await call_next(request)
     try:
         client = _get_redis()
@@ -273,17 +341,17 @@ async def require_redis_for_protected_endpoints(request: Request, call_next):
             raise RuntimeError("Redis rate-limit storage is not configured")
         client.ping()
     except Exception as exc:
-        if request.url.path == "/explain":
+        if request.url.path == "/explain" and not settings.byok_mode:
             if settings.app_env == "production":
-                log.error("explain_cache_redis_unavailable", error=str(exc))
+                log.error("explain_cache_redis_unavailable")
             else:
-                log.warning("explain_cache_redis_unavailable", error=str(exc))
+                log.warning("explain_cache_redis_unavailable")
             request.state.rate_limit_allow = True
         elif settings.app_env == "production":
-            log.error("rate_limit_redis_unavailable", path=request.url.path, error=str(exc))
+            log.error("rate_limit_redis_unavailable", path=request.url.path)
             return JSONResponse(status_code=503, content={"detail": "Rate limiting is temporarily unavailable."})
         else:
-            log.warning("RATE LIMIT WARNING: Redis unavailable; allowing protected endpoint in development", path=request.url.path, error=str(exc))
+            log.warning("RATE LIMIT WARNING: Redis unavailable; allowing protected endpoint in development", path=request.url.path)
             request.state.rate_limit_allow = True
     return await call_next(request)
 
@@ -313,7 +381,7 @@ async def add_security_headers(request: Request, call_next):
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
-    log.error("unhandled_exception", path=request.url.path, request_id=request_id, error=str(exc))
+    log.error("unhandled_exception", path=request.url.path, request_id=request_id)
     return JSONResponse(
         status_code=500,
         content={"detail": "Internal server error", "request_id": request_id}
@@ -334,7 +402,7 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     if exc.status_code < 500:
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail}, headers=exc.headers)
     request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
-    log.error("internal_http_exception", path=request.url.path, request_id=request_id, error=str(exc.detail))
+    log.error("internal_http_exception", path=request.url.path, request_id=request_id)
     return JSONResponse(
         status_code=500,
         content={"detail": "Internal server error", "request_id": request_id},
@@ -350,6 +418,8 @@ class SolveRequest(BaseModel):
     @field_validator("problem")
     @classmethod
     def validate_problem(cls, v: str) -> str:
+        if len(v) > 50_000:
+            raise ValueError("problem too long")
         if not v.strip():
             raise ValueError("problem must not be empty")
         return v
@@ -396,7 +466,7 @@ def _get_cached_explanation(key: str) -> Optional[str]:
         client = _get_redis()
         return client.get(key) if client is not None else None
     except Exception as exc:
-        log.warning("explain_cache_read_failed", error=str(exc))
+        log.warning("explain_cache_read_failed")
         return None
 
 
@@ -406,17 +476,7 @@ def _cache_explanation(key: str, explanation: str) -> None:
         if client is not None:
             client.setex(key, settings.explain_cache_ttl_seconds, explanation)
     except Exception as exc:
-        log.warning("explain_cache_write_failed", error=str(exc))
-
-    @field_validator("problem")
-    @classmethod
-    def validate_problem(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("problem cannot be empty")
-        if len(v) > 50_000:
-            raise ValueError("problem too long (max 50,000 chars)")
-        return v
-
+        log.warning("explain_cache_write_failed")
 
 def _handle_rate_limit(e: RateLimitHit):
     headers = (
@@ -467,10 +527,11 @@ async def _execute_solve_job(job_id: str, problem: str, language: str, overrides
         }
         job["status"] = "failed"
     except AgentFailure as exc:
-        job["error"] = {"code": exc.code or "agent_failed", "message": exc.reason}
+        job["error"] = {"code": exc.code or "agent_failed", "message": redact(exc.reason)}
         job["status"] = "failed"
-    except Exception:
-        log.exception("solve_job_failed", job_id=job_id, request_id=job["request_id"])
+    except Exception as exc:
+        log.error("solve_job_failed", job_id=job_id, request_id=job["request_id"],
+                  exception_type=type(exc).__name__)
         job["error"] = {"code": "solve_failed", "message": "Solve failed. Check the backend log."}
         job["status"] = "failed"
 
@@ -486,6 +547,12 @@ ALLOWED_IMAGE_TYPES = {"image/png", "image/jpeg", "image/jpg", "image/webp"}
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+@app.get("/solve/availability")
+async def solve_availability(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return {"available": not _solve_slot.locked()}
 
 
 async def require_admin_token(request: Request) -> None:
@@ -517,7 +584,7 @@ async def health_detailed(_admin: None = Depends(require_admin_token)):
     }
 
 
-@app.post("/solve")
+@app.post("/solve", dependencies=[Depends(generation_credentials), Depends(synchronous_slot)])
 @limiter.limit(settings.guest_solve_rate_limit, key_func=get_guest_rate_limit_key)
 @limiter.limit(settings.ip_solve_daily_rate_limit, key_func=get_rate_limit_key)
 @limiter.limit(settings.ip_solve_rate_limit, key_func=get_rate_limit_key)
@@ -548,42 +615,54 @@ async def solve_text(request: Request, response: Response, req: SolveRequest, us
     except RateLimitHit as e:
         _handle_rate_limit(e)
     except AgentFailure as e:
-        log.error("solve_agent_failure", agent=e.agent, reason=e.reason)
+        log.error("solve_agent_failure", agent=e.agent)
         if e.code == "ai_auth_failed":
             raise HTTPException(
                 status_code=502,
-                detail={"code": e.code, "message": e.reason},
+                detail={"code": e.code, "message": redact(e.reason)},
             )
         if e.code == "ai_provider_timeout":
             raise HTTPException(
                 status_code=504,
-                detail={"code": e.code, "message": e.reason},
+                detail={"code": e.code, "message": redact(e.reason)},
             )
         raise HTTPException(status_code=502, detail="AI provider failure.")
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail="Invalid solve input.")
     except Exception as e:
-        log.error("solve_error", error=str(e))
+        log.error("solve_error")
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@app.post("/solve/jobs", status_code=202)
+@app.post("/solve/jobs", status_code=202, dependencies=[Depends(generation_credentials)])
 @limiter.limit(settings.guest_solve_rate_limit, key_func=get_guest_rate_limit_key)
 @limiter.limit(settings.ip_solve_daily_rate_limit, key_func=get_rate_limit_key)
 @limiter.limit(settings.ip_solve_rate_limit, key_func=get_rate_limit_key)
-async def start_solve_job(request: Request, req: SolveRequest, user_id: str = Depends(get_current_user)):
+async def start_solve_job(request: Request, response: Response, req: SolveRequest, user_id: str = Depends(get_current_user)):
     if not settings.solvex_mock_ai and not any(settings.available_keys.values()):
         raise HTTPException(status_code=503, detail={"code": "ai_key_missing", "message": "No AI provider key is configured."})
+    retry_key = request.headers.get("Idempotency-Key")
+    client = None
+    if retry_key is not None:
+        try:
+            retry_key = f"solvex:retry:{user_id}:{uuid.UUID(retry_key)}"
+        except ValueError:
+            raise HTTPException(422, "Expected a UUID for Idempotency-Key.")
+        client = _get_redis()
+        if client is None and settings.app_env != "production":
+            now = time.monotonic()
+            for key, (expiry, _) in list(_local_retries.items()):
+                if expiry <= now:
+                    del _local_retries[key]
+            previous = _local_retries.get(retry_key, (0, None))[1]
+        else:
+            previous = client.get(retry_key)
+        if previous:
+            return {"job_id": previous, "status": "running", "max_seconds": settings.job_max_seconds}
+
     _consume_global_solve_cap(request)
     job_id = uuid.uuid4().hex
-    if len(_solve_jobs) >= 100:
-        for old_id in list(_solve_jobs):
-            if _solve_jobs[old_id]["status"] != "running":
-                del _solve_jobs[old_id]
-                if len(_solve_jobs) < 90:
-                    break
-    if len(_solve_jobs) >= 100:
-        raise HTTPException(status_code=503, detail="The local solve queue is full. Try again shortly.")
+    await acquire_slot(request)
     _solve_jobs[job_id] = {
         "request_id": request.state.request_id,
         "user_id": user_id,
@@ -592,10 +671,25 @@ async def start_solve_job(request: Request, req: SolveRequest, user_id: str = De
         "result": None,
         "error": None,
     }
-    job_store.save(job_id, _solve_jobs[job_id])
-    asyncio.create_task(_execute_solve_job(
-        job_id, req.problem, req.language, req.manual_ai_overrides, user_id,
-    ))
+    try:
+        job_store.save(job_id, _solve_jobs[job_id])
+        if client:
+            client.setex(retry_key, 600, job_id)
+        elif retry_key:
+            _local_retries[retry_key] = (time.monotonic() + 600, job_id)
+        task = asyncio.create_task(_execute_solve_job(
+            job_id, req.problem, req.language, req.manual_ai_overrides, user_id,
+        ))
+    except BaseException:
+        _solve_jobs.pop(job_id, None)
+        _solve_slot.release()
+        raise
+
+    def finished(_):
+        _solve_jobs.pop(job_id, None)
+        _solve_slot.release()
+
+    task.add_done_callback(finished)
     return {"job_id": job_id, "status": "running", "max_seconds": settings.job_max_seconds}
 
 
@@ -615,7 +709,7 @@ async def get_solve_job(job_id: str, user_id: str = Depends(get_current_user)):
     }
 
 
-@app.post("/explain")
+@app.post("/explain", dependencies=[Depends(generation_credentials), Depends(synchronous_slot)])
 @limiter.limit(settings.guest_solve_rate_limit, key_func=get_guest_rate_limit_key)
 @limiter.limit(settings.ip_solve_daily_rate_limit, key_func=get_rate_limit_key)
 @limiter.limit(settings.ip_solve_rate_limit, key_func=get_rate_limit_key)
@@ -672,14 +766,14 @@ async def explain_solution(
     except RateLimitHit as e:
         _handle_rate_limit(e)
     except (AIProviderError, ValueError) as e:
-        log.error("explain_ai_error", error=str(e))
+        log.error("explain_ai_error")
         if isinstance(e, AIProviderError) and e.code == "ai_auth_failed":
             raise HTTPException(status_code=502, detail={"code": e.code, "message": str(e)})
         if isinstance(e, AIProviderError) and e.code == "ai_provider_timeout":
             raise HTTPException(status_code=504, detail={"code": e.code, "message": str(e)})
         raise HTTPException(status_code=502, detail="AI provider failure.")
     except Exception as e:
-        log.error("explain_error", error=str(e))
+        log.error("explain_error")
         raise HTTPException(status_code=500, detail="Internal server error")
 
     if not explanation or not explanation.strip():
@@ -689,7 +783,7 @@ async def explain_solution(
     return {"explanation": explanation, "cached": False}
 
 
-@app.post("/solve-image")
+@app.post("/solve-image", dependencies=[Depends(generation_credentials), Depends(synchronous_slot)])
 @limiter.limit(settings.guest_solve_rate_limit, key_func=get_guest_rate_limit_key)
 @limiter.limit(settings.ip_solve_daily_rate_limit, key_func=get_rate_limit_key)
 @limiter.limit(settings.ip_solve_rate_limit, key_func=get_rate_limit_key)
@@ -728,7 +822,7 @@ async def solve_image(
             }.get(decoded.format)
             decoded.verify()
     except Exception as e:
-        log.warning("invalid_image_upload", error=str(e))
+        log.warning("invalid_image_upload")
         raise HTTPException(415, "Unsupported or invalid image. Allowed formats: PNG, JPEG, WebP.")
 
     if detected_type is None:
@@ -759,30 +853,34 @@ async def solve_image(
     except RateLimitHit as e:
         _handle_rate_limit(e)
     except AgentFailure as e:
-        log.error("solve_image_agent_failure", agent=e.agent, reason=e.reason)
+        log.error("solve_image_agent_failure", agent=e.agent)
         if e.code == "ai_auth_failed":
             raise HTTPException(
                 status_code=502,
-                detail={"code": e.code, "message": e.reason},
+                detail={"code": e.code, "message": redact(e.reason)},
             )
         if e.code == "ai_provider_timeout":
             raise HTTPException(
                 status_code=504,
-                detail={"code": e.code, "message": e.reason},
+                detail={"code": e.code, "message": redact(e.reason)},
             )
         raise HTTPException(status_code=502, detail="AI provider failure.")
     except Exception as e:
-        log.error("solve_image_error", error=str(e))
+        log.error("solve_image_error")
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @app.get("/ai-config")
 async def ai_config(user_id: str = Depends(get_current_user)):
-    return get_ai_config_summary()
+    return {**get_ai_config_summary(), "byok": settings.byok_mode,
+            "byok_routes": byok_routes() if settings.byok_mode else {},
+            "jobs_only": settings.byok_mode and settings.app_env == "production"}
 
 
 @app.get("/usage")
 async def usage(user_id: str = Depends(get_current_user)):
+    if settings.byok_mode:
+        return {}
     return {**get_usage_stats(), "scope": "server"}
 
 

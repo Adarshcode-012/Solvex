@@ -9,6 +9,7 @@ def test_only_first_provider_fallback_per_request_logs_warning(monkeypatch):
         ai_router,
         "settings",
         SimpleNamespace(
+            byok_mode=False,
             available_keys={"claude": False, "gpt4o": False, "gpt4o_mini": False, "gemini": True}
         ),
     )

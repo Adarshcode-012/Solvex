@@ -1,7 +1,6 @@
-
 from pydantic_settings import BaseSettings
 from pydantic import AliasChoices, Field, field_validator, model_validator
-from typing import Optional
+from typing import Literal, Optional
 import os
 import shlex
 import sys
@@ -159,16 +158,21 @@ class Settings(BaseSettings):
     chroma_db_path: str = Field("./memory/chroma_db", validation_alias="CHROMA_DB_PATH")
     memory_backend: str = Field("chroma", validation_alias="MEMORY_BACKEND")
 
-    judge_max_iterations: int  = Field(5,     validation_alias="JUDGE_MAX_ITERATIONS")
+    judge_max_iterations: int  = Field(5, gt=0, validation_alias="JUDGE_MAX_ITERATIONS")
     log_level:            str  = Field("INFO", validation_alias="LOG_LEVEL")
     cors_origins:         str  = Field("http://localhost:5173", validation_alias="CORS_ORIGINS")
-    app_env:              str  = Field("development", validation_alias="APP_ENV")
+    byok_mode: bool = Field(False, validation_alias="BYOK_MODE")
+    app_env:              Literal["development", "test", "production"] = Field("development", validation_alias="APP_ENV")
 
     @model_validator(mode="after")
     def at_least_one_ai_key(self) -> "Settings":
+        if self.byok_mode:
+            if "judge_max_iterations" not in self.model_fields_set:
+                self.judge_max_iterations = 3
+            self.anthropic_api_key = self.openai_api_key = self.gemini_api_key = self.judge0_api_key = None
         if self.app_env == "production" and self.solvex_mock_ai:
             raise ValueError("SOLVEX_MOCK_AI is forbidden in production")
-        if self.app_env == "production" and not any(self.available_keys.values()):
+        if self.app_env == "production" and not self.byok_mode and not any(self.available_keys.values()):
             raise ValueError(
                 "\n\n Production requires at least one valid AI API key.\n"
                 "Set one of these in backend/.env or the process environment:\n"
@@ -214,17 +218,21 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_single_worker_with_local_chroma(self) -> "Settings":
-        if self.app_env == "production" and self.memory_backend == "chroma":
+        if self.app_env == "production" and (self.memory_backend == "chroma" or self.byok_mode):
             workers = _configured_worker_count()
             if workers > 1:
                 raise ValueError(
-                    "Production with MEMORY_BACKEND=chroma requires one worker; "
+                    "Production with Chroma or BYOK requires one worker; "
                     "set WEB_CONCURRENCY=1 and remove multi-worker arguments."
                 )
         return self
 
     @property
     def available_keys(self) -> dict[str, bool]:
+        if self.byok_mode:
+            from credentials import ALIASES, current
+            credentials = current.get()
+            return {alias: True for provider in credentials.keys for alias in ALIASES[provider]} if credentials else {}
         return {
             "claude":     _has_configured_provider_key(self.anthropic_api_key),
             "gpt4o":      _has_configured_provider_key(self.openai_api_key),
@@ -284,6 +292,7 @@ class Settings(BaseSettings):
     model_config = {
         "env_file": DOTENV_PATH,
         "env_file_encoding": "utf-8",
+        "hide_input_in_errors": True,
         "extra": "ignore",
         "populate_by_name": True,
     }
@@ -291,13 +300,14 @@ class Settings(BaseSettings):
 
 settings = Settings()
 
-for env_name, field_name in (
-    ("ANTHROPIC_API_KEY", "anthropic_api_key"),
-    ("OPENAI_API_KEY", "openai_api_key"),
-    ("GEMINI_API_KEY", "gemini_api_key"),
-):
-    value = getattr(settings, field_name)
-    if _has_configured_provider_key(value):
-        os.environ[env_name] = value
-    else:
-        os.environ.pop(env_name, None)
+if not settings.byok_mode:
+    for env_name, field_name in (
+        ("ANTHROPIC_API_KEY", "anthropic_api_key"),
+        ("OPENAI_API_KEY", "openai_api_key"),
+        ("GEMINI_API_KEY", "gemini_api_key"),
+    ):
+        value = getattr(settings, field_name)
+        if _has_configured_provider_key(value):
+            os.environ[env_name] = value
+        else:
+            os.environ.pop(env_name, None)

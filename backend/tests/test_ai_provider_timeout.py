@@ -34,10 +34,8 @@ def test_litellm_timeout_becomes_safe_provider_timeout(monkeypatch):
         asyncio.run(ai_router.call_ai("analyzer", [{"role": "user", "content": "test"}]))
 
     assert caught.value.code == "ai_provider_timeout"
-    assert str(caught.value) == (
-        "Gemini request timed out after 120 seconds. "
-        "Check backend connectivity and try again."
-    )
+    assert "Analyzer timed out waiting for Gemini after 120 seconds." in str(caught.value)
+    assert "Connection timed out" not in str(caught.value)
 
 
 def test_solve_returns_structured_504_for_provider_timeout(monkeypatch):

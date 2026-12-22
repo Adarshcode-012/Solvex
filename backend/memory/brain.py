@@ -69,7 +69,7 @@ except Exception as e:
         raise RuntimeError(
             "MEMORY_BACKEND=chroma but ChromaDB could not start; refusing production boot."
         ) from e
-    log.warning("chromadb_unavailable", error=str(e), fallback="json")
+    log.warning("chromadb_unavailable", error=type(e).__name__, fallback="json")
 
 
 def active_memory_backend() -> str:
@@ -131,7 +131,7 @@ def _save_json(path: str, data: dict) -> None:
             tmp_path = tmp.name
         os.replace(tmp_path, path)
     except OSError as e:
-        log.error("json_write_failed", path=path, error=str(e))
+        log.error("json_write_failed", path=path, error=type(e).__name__)
 
 
 
@@ -156,10 +156,10 @@ def store_episodic(
                 metadatas=[{**{k: str(v) if isinstance(v, bool) else v for k, v in entry.items()}, "user_id": user_id}],
                 ids=[f"ep_{int(time.time() * 1000)}"]
             )
-            log.info("episodic_stored", approach=approach, passed=passed)
+            log.info("episodic_stored", passed=passed)
             return
         except Exception as e:
-            log.warning("episodic_chroma_fail", error=str(e))
+            log.warning("episodic_chroma_fail", error=type(e).__name__)
 
     data    = _load_json(_user_memory_file(user_id, "episodic.json"))
     entries = data.get("entries", [])
@@ -184,7 +184,7 @@ def recall_similar_problems(current_problem: str, user_id: str, top_k: int = 3) 
                     m["passed"] = m["passed"].lower() == "true"
             return metas
         except Exception as e:
-            log.warning("episodic_recall_fail", error=str(e))
+            log.warning("episodic_recall_fail", error=type(e).__name__)
 
     data          = _load_json(_user_memory_file(user_id, "episodic.json"))
     entries       = data.get("entries", [])
@@ -230,7 +230,7 @@ def store_semantic(pattern: str, insight: str, category: str, user_id: str) -> N
             )
             return
         except Exception as e:
-            log.warning("semantic_store_fail", error=str(e))
+            log.warning("semantic_store_fail", error=type(e).__name__)
 
     data     = _load_json(_user_memory_file(user_id, "semantic.json"))
     patterns = data.get("patterns", [])
@@ -251,7 +251,7 @@ def recall_semantic_insights(query: str, user_id: str, top_k: int = 5) -> list[d
             )
             return results.get("metadatas", [[]])[0]
         except Exception as e:
-            log.warning("semantic_recall_fail", error=str(e))
+            log.warning("semantic_recall_fail", error=type(e).__name__)
 
     data = _load_json(_user_memory_file(user_id, "semantic.json"))
     return data.get("patterns", [])[:top_k]
@@ -321,7 +321,7 @@ def update_procedure(agent_role: str, new_learning: str, user_id: str) -> None:
     if new_learning.lower().strip() not in current.lower():
         procedure = current.rstrip() + f"\n{new_learning}"
         update_sqlite_procedure(user_id, agent_role, procedure)
-        log.info("procedure_updated", agent=agent_role, learning=new_learning[:60])
+        log.info("procedure_updated", agent=agent_role)
 
 
 def auto_learn_from_mistake(agent_role: str, mistake_type: str, user_id: str) -> None:
@@ -408,7 +408,7 @@ def create_session_state(
         "judge_error":          "",
         "judge_wrong_output":   "",
         "compile_error":        "",
-        "verified":             True,
+        "verified":             False,
         "agents_ai_used":       {},
         "pipeline_events":      [],
         "final_solution":       "",

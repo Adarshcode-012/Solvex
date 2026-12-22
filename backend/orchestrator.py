@@ -125,7 +125,7 @@ async def solve_problem(
         "alternate_approaches": final["alternate_approaches"],
         "review_notes":         final["review_notes"],
         "iterations_used":      final["judge_iteration"],
-        "verified":             final.get("verified", True),
+        "verified":             final["status"] == "passed",
         "error_message":        final.get("error_message", ""),
         "extracted_problem":    final["extracted_problem"],
         "constraints":          final["constraints"],

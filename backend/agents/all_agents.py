@@ -9,7 +9,8 @@ import httpx
 from tenacity import AsyncRetrying, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from config import settings
-from logger import log
+from credentials import judge_key
+from logger import log, redact
 from utils.ai_router import call_ai, RateLimitHit, AIProviderError, publish_progress
 from memory.brain import (
     get_procedure,
@@ -52,7 +53,7 @@ def _extract_json(text: str) -> dict:
         except json.JSONDecodeError:
             pass
 
-    log.warning("json_extract_failed", preview=text[:100])
+    log.warning("json_extract_failed")
     return {}
 
 
@@ -111,9 +112,10 @@ Return ONLY valid JSON — no text outside it:
     except RateLimitHit:
         raise
     except (AIProviderError, ValueError) as e:
-        log.error("analyzer_ai_error", error=str(e))
-        state["pipeline_events"].append({"agent": "analyzer", "status": "failed", "error": str(e)})
-        raise AgentFailure("analyzer", str(e), getattr(e, "code", None)) from e
+        reason = redact(str(e)) if isinstance(e, AIProviderError) else "Provider unavailable."
+        log.error("analyzer_ai_error")
+        state["pipeline_events"].append({"agent": "analyzer", "status": "failed", "error": reason})
+        raise AgentFailure("analyzer", reason, getattr(e, "code", None)) from e
 
     state["agents_ai_used"]["analyzer"] = ai_used
     data = _extract_json(response)
@@ -130,8 +132,7 @@ Return ONLY valid JSON — no text outside it:
     state["constraints"]["edge_cases"]  = data.get("edge_cases", [])
     state["constraints"]["difficulty"]  = data.get("difficulty", "Unknown")
 
-    log.info("agent_done", agent="analyzer", category=state["dsa_category"],
-             difficulty=data.get("difficulty"), ai=ai_used)
+    log.info("agent_done", agent="analyzer", ai=ai_used)
     state["pipeline_events"].append({"agent": "analyzer", "status": "done", "ai": ai_used})
     return state
 
@@ -164,19 +165,12 @@ Reason from CONSTRAINTS to ALGORITHM — never from memorized solutions.
 Learned procedure:
 {procedure}
 
-Follow this MANDATORY 8-STEP CHAIN:
-STEP 1 OBSERVE:     What is this problem asking? (one sentence)
-STEP 2 CONSTRAIN:   What are the hard mathematical limits? (write the numbers)
-STEP 3 ELIMINATE:   Which algorithms CANNOT work? (calculate: N²=?, N log N=?)
-STEP 4 CANDIDATES:  Which families CAN work within limits?
-STEP 5 SELECT:      Best single approach and precise reason
-STEP 6 CONSTRUCT:   Algorithm step-by-step in plain English (no code)
-STEP 7 VERIFY:      Trace through sample input — confirm correct output
-STEP 8 ALTERNATES:  1-2 other valid approaches with tradeoffs
+Choose an algorithm that fits the constraints. Check the samples and edge cases.
+Give the coder a concise implementation plan. Avoid repeating the problem or the plan.
 
 Return ONLY valid JSON:
 {{
-  "reasoning_chain": "Full 8-step reasoning",
+  "reasoning_chain": "Brief correctness and complexity justification in at most three sentences",
   "chosen_approach": "Algorithm name",
   "approach_description": "Step-by-step guide for Coder Agent",
   "time_complexity": "O(...) — explanation",
@@ -209,9 +203,10 @@ Sample Output: {state['sample_outputs'][:2]}
     except RateLimitHit:
         raise
     except (AIProviderError, ValueError) as e:
-        log.error("strategist_ai_error", error=str(e))
-        state["pipeline_events"].append({"agent": "strategist", "status": "failed", "error": str(e)})
-        raise AgentFailure("strategist", str(e), getattr(e, "code", None)) from e
+        reason = redact(str(e)) if isinstance(e, AIProviderError) else "Provider unavailable."
+        log.error("strategist_ai_error")
+        state["pipeline_events"].append({"agent": "strategist", "status": "failed", "error": reason})
+        raise AgentFailure("strategist", reason, getattr(e, "code", None)) from e
 
     state["agents_ai_used"]["strategist"] = ai_used
     data = _extract_json(response)
@@ -237,8 +232,7 @@ Sample Output: {state['sample_outputs'][:2]}
             user_id=state["user_id"],
         )
 
-    log.info("agent_done", agent="strategist", approach=state["chosen_approach"],
-             time=state["time_complexity"], ai=ai_used)
+    log.info("agent_done", agent="strategist", ai=ai_used)
     state["pipeline_events"].append({
         "agent": "strategist", "status": "done",
         "ai": ai_used, "approach": state["chosen_approach"]
@@ -351,9 +345,10 @@ Fix ONLY the specific error. Return complete corrected code."""
     except RateLimitHit:
         raise
     except (AIProviderError, ValueError) as e:
-        log.error("coder_ai_error", error=str(e))
-        state["pipeline_events"].append({"agent": "coder", "status": "failed", "error": str(e)})
-        raise AgentFailure("coder", str(e), getattr(e, "code", None)) from e
+        reason = redact(str(e)) if isinstance(e, AIProviderError) else "Provider unavailable."
+        log.error("coder_ai_error")
+        state["pipeline_events"].append({"agent": "coder", "status": "failed", "error": reason})
+        raise AgentFailure("coder", reason, getattr(e, "code", None)) from e
 
     state["agents_ai_used"]["coder"] = ai_used
     code = _strip_code_fences(response)
@@ -422,9 +417,10 @@ Sample: Input={state['sample_inputs'][:1]} → Expected={state['sample_outputs']
     except RateLimitHit:
         raise
     except (AIProviderError, ValueError) as e:
-        log.error("reviewer_ai_error", error=str(e))
-        state["pipeline_events"].append({"agent": "reviewer", "status": "failed", "error": str(e)})
-        raise AgentFailure("reviewer", str(e), getattr(e, "code", None)) from e
+        reason = redact(str(e)) if isinstance(e, AIProviderError) else "Provider unavailable."
+        log.error("reviewer_ai_error")
+        state["pipeline_events"].append({"agent": "reviewer", "status": "failed", "error": reason})
+        raise AgentFailure("reviewer", reason, getattr(e, "code", None)) from e
 
     state["agents_ai_used"]["reviewer"] = ai_used
     data    = _extract_json(response)
@@ -441,8 +437,7 @@ Sample: Input={state['sample_inputs'][:1]} → Expected={state['sample_outputs']
         log.info("agent_done", agent="reviewer", verdict="NEEDS_FIX", issues=len(issues), ai=ai_used)
     else:
         state["judge_error"] = ""
-        log.info("agent_done", agent="reviewer", verdict="APPROVE",
-                 confidence=data.get("confidence") if data else None, ai=ai_used)
+        log.info("agent_done", agent="reviewer", verdict="APPROVE", ai=ai_used)
 
     state["pipeline_events"].append({
         "agent": "reviewer", "status": "done",
@@ -493,12 +488,12 @@ async def _run_judge0(code: str, language: str, stdin: str) -> dict:
             "time": "0", "memory": "0", "verified": True,
         }
 
-    if not settings.judge0_api_key:
+    if not judge_key(settings):
         return {"result_state": JUDGE_DISABLED, "verified": False}
 
     headers = {
         "Content-Type":    "application/json",
-        "X-RapidAPI-Key":  settings.judge0_api_key,
+        "X-RapidAPI-Key":  judge_key(settings),
         "X-RapidAPI-Host": "judge0-ce.p.rapidapi.com",
     }
     payload = {
@@ -546,12 +541,12 @@ async def _run_judge0(code: str, language: str, stdin: str) -> dict:
             "verified":       True,
         }
     except (httpx.HTTPError, JudgeUnavailable) as e:
-        log.warning("judge0_request_failed", error=str(e))
-        raise JudgeUnavailable(str(e)) from e
+        log.warning("judge0_request_failed")
+        raise JudgeUnavailable("Judge0 unavailable.") from None
 
 
 async def _run_judge0_with_retries(code: str, language: str, stdin: str) -> dict:
-    if not settings.judge0_api_key:
+    if not judge_key(settings):
         return await _run_judge0(code, language, stdin)
 
     async for attempt in AsyncRetrying(
@@ -664,6 +659,7 @@ async def run_judge(state: dict) -> dict:
             break
 
     if not has_samples and all_passed:
+        state["verified"] = False
         state["status"] = "compiled_only"
         state["judge_passed"] = False
         state["final_solution"] = code
@@ -674,6 +670,7 @@ async def run_judge(state: dict) -> dict:
 
     if all_passed:
         log.info("judge_passed", iteration=iteration + 1)
+        state["verified"] = True
         state["judge_passed"]   = True
         state["final_solution"] = code
         state["status"]         = "passed"
