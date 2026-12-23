@@ -249,6 +249,23 @@ async def _complete_with_retries(role: str, **options):
             return await acompletion(**options)
 
 
+def _supports_temperature(model: str, temperature: float) -> bool:
+    provider, _, name = model.partition("/")
+    supported = litellm.get_supported_openai_params(model=name, custom_llm_provider=provider)
+    if not supported or "temperature" not in supported:
+        return False
+    if provider == "openai":
+        # Some reasoning models list temperature but reject non-default values.
+        # Validate this option alone, without suppressing errors on other options.
+        try:
+            litellm.utils.get_optional_params(
+                model=name, custom_llm_provider=provider, temperature=temperature
+            )
+        except litellm.utils.UnsupportedParamsError:
+            return False
+    return True
+
+
 async def call_ai(
     role: str,
     messages: list[dict],
@@ -297,6 +314,8 @@ async def call_ai(
     try:
         async with AsyncExitStack() as stack:
             options = {}
+            if _supports_temperature(model, temperature):
+                options["temperature"] = temperature
             # Hydrogen shares its output budget between thinking and the answer.
             if role in {"strategist", "coder"} and model == "gemini/gemini-4-hydrogen":
                 options["thinkingConfig"] = {"thinkingLevel": "LOW"}
@@ -314,7 +333,6 @@ async def call_ai(
                 model=model,
                 messages=messages,
                 max_tokens=max_tokens,
-                temperature=temperature,
                 timeout=settings.ai_request_timeout_seconds,
                 **options,
             )
