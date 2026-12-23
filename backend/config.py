@@ -8,6 +8,16 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 
+# LangSmith checks both current and legacy names before creating a client.
+# Apply this before importing LangGraph or any tracing integrations.
+if os.environ.get("ALLOW_TRACING", "").strip().lower() != "true":
+    for flag in (
+        "LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2",
+        "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING",
+    ):
+        os.environ[flag] = "false"
+
+
 DOTENV_PATH = Path(__file__).resolve().parent / ".env"
 PROVIDER_KEY_NAMES = {
     "anthropic": "anthropic_api_key",
