@@ -1,6 +1,6 @@
 # Checking model configuration
 
-`backend/scripts/check_models.py` loads the backend environment and sends a request for each configured model alias with a server key. Multiple aliases can use the same model. This script cannot check browser BYOK credentials. Run it only when you intend to contact providers. Never paste a key into a command, chat, issue or document.
+`backend/scripts/check_models.py` loads the backend environment and sends a request for each configured model alias with a server key. Multiple aliases can use the same model. A 503 can trigger one retry after ten seconds. The API server uses a separate retry policy. This script cannot check browser BYOK credentials. Run it only when you intend to contact providers. Never paste a key into a command, chat, issue or document.
 
 ## Safe mocked example
 
@@ -48,6 +48,12 @@ These identifiers come from `backend/config.py` and `backend/credentials.py`. Ge
 | Optional BYOK Flash selection | `gemini/gemini-3.8-flash` | [Gemini API models](https://ai.google.dev/gemini-api/docs/models) |
 
 Server model settings accept IDs with or without a provider prefix. BYOK uses the approved defaults and supports the explicit Gemini Flash selection. Changing server model overrides does not change the BYOK defaults.
+
+### Offline checks with LiteLLM 1.101.3
+
+All five identifiers in the table resolve to their intended provider with `get_llm_provider`. The bundled cost map has an entry for Gemini 3.8 Flash. It lacks entries for Hydrogen, Claude Sonnet 5.5, GPT 6.1 Sol and GPT 6 Luna. Treat these misses as missing cost metadata. Provider resolution alone cannot establish account access.
+
+With mocked HTTP transports, LiteLLM 1.96.2 accepted temperature 0.1 for both OpenAI models. Versions 1.101.3 and 1.103.1 list temperature but reject that value before sending a request. The router checks the parameter list and validates the OpenAI value before including it. These checks used synthetic credentials. OpenAI and Anthropic were mocked only.
 
 ## Step 3: Run it
 

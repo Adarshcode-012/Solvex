@@ -6,7 +6,7 @@ SolveX analyzes a programming problem, plans an algorithm, generates code and re
 
 Open AI Config and add any combination of Gemini, OpenAI and Anthropic keys. Choose Save changes. Blank fields keep existing keys. Use Remove and save to forget one key, or refresh to forget them all. Providers can bill your account. With all three keys and automatic routing, Gemini analyzes, Anthropic plans and reviews, and OpenAI writes code. Solver assignments show the available alternatives for each role.
 
-The [free deployment](DEPLOYMENT.md) supports text jobs only. Render sleeps after 15 idle minutes, takes about a minute to wake and loses local history on restart. One solve runs at a time. Allow for provider limits on 4–12 calls per solve. Vercel Hobby is for personal, non-commercial use.
+The [free deployment](DEPLOYMENT.md) supports text jobs only. Render sleeps after 15 idle minutes, takes about a minute to wake and loses local history on restart. One solve runs at a time. A typical first pass uses four model calls. The default cap is 12 attempts including retries, and an error can stop a run earlier. Vercel Hobby is for personal, non-commercial use.
 
 ## How it works
 
@@ -24,7 +24,7 @@ A memory layer (episodic, semantic, procedural, temporal — backed by local JSO
 
 - **Backend**: FastAPI, LangGraph, LiteLLM (multi-provider AI routing), ChromaDB
 - **Frontend**: React, TypeScript, Vite, Tailwind
-- **Runtime**: Python 3.13 and Node.js 20.19+
+- **Runtime**: Python 3.13 and Node.js 22.x (22.20 or later in that series for the full toolchain)
 
 ## Getting started
 
@@ -35,6 +35,8 @@ Follow [SETUP.md](./SETUP.md) for local BYOK setup with Python 3.13 and Node 22.
 See `backend/.env.example` and `frontend/.env.example` for example settings. In server-key mode, generation requires a configured provider key. Production also requires a guest session secret, HTTPS origins and Redis configuration. See [DEPLOYMENT.md](DEPLOYMENT.md) for the settings for each mode.
 
 Only a result with status `passed` counts as verified against the supplied samples. Without a Judge0 key, generated code can still be returned as `unverified`. Gemini was tested live (partially). OpenAI and Anthropic were mocked only. Live Judge0 execution remains unverified.
+
+The router omits unsupported temperature values for the default OpenAI models. See the [offline compatibility checks](docs/CHECK_MODELS.md) for the tested LiteLLM versions and cost metadata limitations.
 
 ### If you see a rate limit
 
