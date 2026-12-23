@@ -2,6 +2,9 @@ FROM python:3.13-slim
 
 WORKDIR /app
 ENV LITELLM_LOCAL_MODEL_COST_MAP=True
+ENV TIKTOKEN_CACHE_DIR=/app/.tiktoken
+# LiteLLM otherwise redirects tiktoken to its package directory.
+ENV CUSTOM_TIKTOKEN_CACHE_DIR=${TIKTOKEN_CACHE_DIR}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
@@ -10,6 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+RUN python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
 
 COPY . .
 
@@ -18,6 +22,7 @@ RUN useradd --create-home --uid 1000 solvex \
     && mkdir -p /app/memory/data /app/memory/chroma_db \
     && chown -R solvex:solvex /app
 USER solvex
+RUN --network=none python -c "import tiktoken; assert tiktoken.get_encoding('cl100k_base').encode('ready')"
 
 # mount a volume here to keep memory and usage data
 VOLUME ["/app/memory/data", "/app/memory/chroma_db"]
