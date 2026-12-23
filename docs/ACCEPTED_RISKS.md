@@ -15,26 +15,17 @@ in-process, run one application worker, and do not expose Chroma to the network.
 | CVE-2026-45831 (GHSA-xph7-9rjv-w5fr; PYSEC-2026-3815) | No, for the current deployment | The issue is in Chroma's `SimpleRBACAuthorizationProvider`; SolveX does not configure that server-side authorization provider. Keep Chroma in-process, use one worker, and do not expose it to the network. |
 | CVE-2026-45833 (GHSA-36p7-vc44-83pf; PYSEC-2026-3814) | No, for the current deployment | The issue requires authenticated collection updates through Chroma's HTTP API and `UPDATE_COLLECTION` permission. SolveX uses local in-process collections and does not expose that API. Keep Chroma in-process, use one worker, and do not expose it to the network. |
 
-## LiteLLM proxy advisory
+## Pillow 13.0.0
 
-**GHSA-7hp6-4w63-5g45 / CVE-2026-114612** affects the LiteLLM proxy's
-authentication and administration path. The GitHub advisory describes the
-affected actor and impact as: “An authenticated user with `internal_user`
-privileges can escalate to `proxy_admin` and achieve remote code execution.”
-[Source: GitHub Security Advisory](https://github.com/advisories/GHSA-7hp6-4w63-5g45).
+[CVE-2026-137940](https://www.cve.org/CVERecord?id=CVE-2026-137940) concerns integer division and modulo in Pillow ImageMath. The installed-environment audit on 2026-12-23 listed no fixed version. The upload handler in `backend/main.py` checks PNG, JPEG and WebP and does not perform ImageMath operations. This exception covers only that use. Review it before adding image transformations or formats and remove it when a patched release is available.
 
-This does not apply to SolveX's current use: `backend/utils/ai_router.py` calls
-LiteLLM's Python `acompletion` library function and does not run or configure a
-LiteLLM proxy server, its internal-user authentication, or its MCP stdio
-endpoint. No proxy-specific mitigation is needed; reassess this risk before
-deploying a LiteLLM proxy. The library dependency remains at 1.96.2.
+## orjson 3.13.0 review, 2026-12-23
 
-## orjson 3.13.0 review, 2026-12-21
+The installed-environment audit listed no fix for the four findings below. The configured Python package index reported 3.13.0 as the latest release. ChromaDB, langgraph-sdk and LangSmith require orjson. These exceptions cover the current use only. Indirect exposure through dependencies remains possible.
 
-The availability of a newer fixed release remains unverified. Check the [PyPI release history](https://pypi.org/project/orjson/#history) and clean dependency resolution before release. The following entries are a temporary audit exception for the current library-only configuration.
+- [PYSEC-2026-4403](https://osv.dev/vulnerability/PYSEC-2026-4403) concerns object key reuse during decoding. Keep request parsing and authorization on the standard Python JSON path. SolveX does not deploy LiteLLM proxy endpoints.
+- [PYSEC-2026-4404](https://osv.dev/vulnerability/PYSEC-2026-4404) concerns serialization of strings followed by numbers. The application uses standard JSON for job snapshots and does not select orjson for responses. Keep tracing and external callbacks disabled to limit indirect serialization of submitted content.
+- [PYSEC-2026-4405](https://osv.dev/vulnerability/PYSEC-2026-4405) concerns decoding released memoryviews. The application does not supply these views to the decoder. Reassess before adding zero-copy input parsing.
+- [PYSEC-2026-4406](https://osv.dev/vulnerability/PYSEC-2026-4406) concerns serialization of nested arrays. The application does not directly dump arrays with orjson. Keep the public memory backend on JSON and tracing off. Review nested payloads before enabling new exporters.
 
-- [PYSEC-2026-4403](https://osv.dev/vulnerability/PYSEC-2026-4403) affects decoded object keys. Starlette request bodies and agent output use standard Python JSON. SolveX does not run the LiteLLM proxy endpoints that decode HTTP bodies with orjson.
-- [PYSEC-2026-4405](https://osv.dev/vulnerability/PYSEC-2026-4405) involves released memoryviews. No such input is supplied by the application.
-- [PYSEC-2026-4404](https://osv.dev/vulnerability/PYSEC-2026-4404) and [PYSEC-2026-4406](https://osv.dev/vulnerability/PYSEC-2026-4406) affect serialization of strings followed by numbers and nested arrays. FastAPI responses, Redis cache values and SQLite job snapshots here do not explicitly select orjson. LangSmith internals can serialize trace data with orjson. User-influenced data may reach dependencies, so indirect exposure cannot be ruled out.
-
-Keep LangSmith tracing, external callbacks and the LiteLLM proxy disabled. Bound incoming bodies. Reassess before enabling those features or changing serializers. Check upstream on every dependency update and remove these exceptions as soon as a patched build is available. The audit script reads these IDs as explicit ignores.
+Recheck advisories on every dependency update. Remove exceptions when fixes are available. The dependency audit reads the identifiers in this file as explicit exceptions.
