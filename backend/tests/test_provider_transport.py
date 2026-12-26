@@ -82,6 +82,22 @@ def isolated(request, provider, keys):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("role,alias,model", CASES)
 async def test_provider_transport(monkeypatch, role, alias, model):
+    # only hydrogen has live evidence for 0.1, so flash must omit it.
+    await check_transport(monkeypatch, role, alias, model, temperature=model == CASES[0][2])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role,alias,model", CASES)
+@pytest.mark.parametrize('supported', [True, False])
+async def test_sampling_map_independence(monkeypatch, role, alias, model, supported):
+    for key in (model, model.split("/", 1)[1]):
+        entry = dict(litellm.model_cost.get(key, {}))
+        entry.update(supports_sampling_params=supported, supports_temperature=supported)
+        monkeypatch.setitem(litellm.model_cost, key, entry)
+    await check_transport(monkeypatch, role, alias, model, temperature=model == CASES[0][2])
+
+
+async def check_transport(monkeypatch, role, alias, model, *, temperature):
     offline(monkeypatch)
     monkeypatch.setattr(ai_router.settings, "byok_mode", True)
     monkeypatch.setattr(ai_router.settings, "solvex_mock_ai", False)
@@ -128,15 +144,59 @@ async def test_provider_transport(monkeypatch, role, alias, model):
     else:
         assert "thinkingConfig" not in json.dumps(body)
 
-    # Older adapters permit non-default sampling for these OpenAI IDs.
-    expected = True
-    if provider == "openai":
-        try:
-            litellm.utils.get_optional_params(model=name, custom_llm_provider=provider,
-                                              temperature=0.1)
-        except litellm.utils.UnsupportedParamsError:
-            expected = False
-    if expected:
+    if temperature:
         assert options["temperature"] == 0.1
     else:
-        assert "temperature" not in options
+        assert "temperature" not in json.dumps(body)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('index', [0, 3])
+async def test_temperature_retry_is_local_and_once(monkeypatch, index):
+    offline(monkeypatch)
+    calls, events = [], []
+
+    async def complete(**options):
+        calls.append(options)
+        if len(calls) == 1:
+            raise litellm.utils.UnsupportedParamsError(
+                message="This model does not support temperature", status_code=400
+            )
+        return "ok"
+
+    monkeypatch.setattr(ai_router, "acompletion", complete)
+    monkeypatch.setattr(ai_router.settings, "ai_max_calls_per_solve", 1)
+    monkeypatch.setattr(ai_router.log, "warning", lambda event, **kw: events.append((event, kw)))
+    role, _, model = CASES[index]
+    options = dict(model=model, thinkingConfig={"thinkingLevel": "LOW"}, messages=[])
+    with ai_router.ai_request_scope():
+        first = dict(options, temperature=0.1) if index == 0 else options
+        result = await ai_router._complete_with_retries(role, **first)
+        assert ai_router._solve_ai_calls.get() == [1]
+    assert result == "ok"
+    assert calls == [first, options]
+    assert events == [("temperature_omitted", {"role": role, "model": model})]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error,field,attempts", [
+    (ValueError, "temperature", 1),
+    (litellm.utils.UnsupportedParamsError, "top_p", 1),
+    (litellm.utils.UnsupportedParamsError, "temperature", 2),
+])
+async def test_parameter_rejection_limits(monkeypatch, error, field, attempts):
+    offline(monkeypatch)
+    calls = []
+
+    async def reject(**options):
+        calls.append(options)
+        if error is ValueError:
+            raise error(field)
+        raise error(message=f"Unsupported parameter: {field}", status_code=400)
+
+    monkeypatch.setattr(ai_router, "acompletion", reject)
+    with pytest.raises(error):
+        await ai_router._complete_with_retries("coder", model=CASES[0][2], temperature=0.1)
+    assert len(calls) == attempts
+    if attempts == 2:
+        assert "temperature" not in calls[1]

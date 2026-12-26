@@ -36,7 +36,7 @@ See `backend/.env.example` and `frontend/.env.example` for example settings. In 
 
 Only a result with status `passed` counts as verified against the supplied samples. Without a Judge0 key, generated code can still be returned as `unverified`. Gemini was tested live (partially). OpenAI and Anthropic were mocked only. Live Judge0 execution remains unverified.
 
-The router omits unsupported temperature values for the default OpenAI models. See the [offline compatibility checks](docs/CHECK_MODELS.md) for the tested LiteLLM versions and cost metadata limitations.
+The router omits temperature for OpenAI and Anthropic. Temperature handling for both providers was tested with mocked HTTP only. Acceptance by their real APIs remains unverified. See the [offline compatibility checks](docs/CHECK_MODELS.md).
 
 ### If you see a rate limit
 

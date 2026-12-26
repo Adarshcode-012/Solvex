@@ -19,6 +19,12 @@ if os.environ.get("ALLOW_TRACING", "").strip().lower() != "true":
 
 
 DOTENV_PATH = Path(__file__).resolve().parent / ".env"
+# Only send sampling controls to explicitly approved provider/model pairs.
+TEMPERATURE_ALLOWLIST = frozenset({
+    "gemini/gemini-4-hydrogen",
+})
+
+
 PROVIDER_KEY_NAMES = {
     "anthropic": "anthropic_api_key",
     "openai": "openai_api_key",

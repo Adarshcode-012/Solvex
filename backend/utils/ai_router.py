@@ -12,6 +12,7 @@ from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait
 import litellm
 import redis
 from litellm import acompletion
+from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
 from litellm.exceptions import (
     RateLimitError,
     AuthenticationError,
@@ -20,7 +21,7 @@ from litellm.exceptions import (
     APIConnectionError,
 )
 
-from config import settings
+from config import TEMPERATURE_ALLOWLIST, settings
 from logger import log
 from credentials import ALIASES, GEMINI_FLASH, current
 
@@ -212,7 +213,8 @@ def provider_auth_error_message(ai_key: str) -> str:
 
 
 def _retry_provider_error(exc: BaseException) -> bool:
-    if isinstance(exc, (AuthenticationError, RateLimitError, LiteLLMTimeout)):
+    if isinstance(exc, (AuthenticationError, RateLimitError, LiteLLMTimeout,
+                        litellm.utils.UnsupportedParamsError)):
         return False
     if not isinstance(exc, (ServiceUnavailableError, APIConnectionError)) and getattr(exc, "status_code", None) != 503:
         return False
@@ -228,8 +230,19 @@ def _provider_wait(state) -> float:
     return max(delay, _retry_after_seconds(state.outcome.exception()) or 0)
 
 
+class _GeminiWithoutTemperature(AsyncHTTPHandler):
+    """LiteLLM 1.101.3 inserts 1.0 for Gemini 3 after mapping options."""
+
+    async def post(self, *args, **kwargs):
+        body = kwargs.get("json")
+        if isinstance(body, dict):
+            body.get("generationConfig", {}).pop("temperature", None)
+        return await super().post(*args, **kwargs)
+
+
 async def _complete_with_retries(role: str, **options):
     # Retry before BYOK sanitization, keeping one progress event pair per agent.
+    corrected_temperature = False
     async for attempt in AsyncRetrying(
         retry=retry_if_exception(_retry_provider_error),
         stop=stop_after_attempt(3),
@@ -246,24 +259,27 @@ async def _complete_with_retries(role: str, **options):
                     await asyncio.sleep(settings.ai_min_seconds_between_calls)
             if attempt.retry_state.attempt_number > 1:
                 log.info("ai_retry", role=role, attempt=attempt.retry_state.attempt_number)
-            return await acompletion(**options)
+            # Local parameter validation happens before dispatch. Keep the
+            # same budget reservation and transient attempt for the correction.
+            while True:
+                try:
+                    if options["model"].startswith("gemini/gemini-3") and "temperature" not in options:
+                        client = _GeminiWithoutTemperature(timeout=options.get("timeout"))
+                        try:
+                            return await acompletion(**options, client=client)
+                        finally:
+                            await client.close()
+                    return await acompletion(**options)
+                except litellm.utils.UnsupportedParamsError as exc:
+                    if corrected_temperature or not re.search(r"\btemperature\b", exc.message, re.I):
+                        if budget:
+                            budget[0] -= 1
+                        raise
+                    corrected_temperature = True
+                    options.pop("temperature", None)
+                    log.warning("temperature_omitted", role=role, model=options["model"])
 
 
-def _supports_temperature(model: str, temperature: float) -> bool:
-    provider, _, name = model.partition("/")
-    supported = litellm.get_supported_openai_params(model=name, custom_llm_provider=provider)
-    if not supported or "temperature" not in supported:
-        return False
-    if provider == "openai":
-        # Some reasoning models list temperature but reject non-default values.
-        # Validate this option alone, without suppressing errors on other options.
-        try:
-            litellm.utils.get_optional_params(
-                model=name, custom_llm_provider=provider, temperature=temperature
-            )
-        except litellm.utils.UnsupportedParamsError:
-            return False
-    return True
 
 
 async def call_ai(
@@ -314,7 +330,7 @@ async def call_ai(
     try:
         async with AsyncExitStack() as stack:
             options = {}
-            if _supports_temperature(model, temperature):
+            if model in TEMPERATURE_ALLOWLIST:
                 options["temperature"] = temperature
             # Hydrogen shares its output budget between thinking and the answer.
             if role in {"strategist", "coder"} and model == "gemini/gemini-4-hydrogen":

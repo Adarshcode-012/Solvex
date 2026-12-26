@@ -53,7 +53,9 @@ Server model settings accept IDs with or without a provider prefix. BYOK uses th
 
 All five identifiers in the table resolve to their intended provider with `get_llm_provider`. The bundled cost map has an entry for Gemini 3.8 Flash. It lacks entries for Hydrogen, Claude Sonnet 5.5, GPT 6.1 Sol and GPT 6 Luna. Treat these misses as missing cost metadata. Provider resolution alone cannot establish account access.
 
-With mocked HTTP transports, LiteLLM 1.96.2 accepted temperature 0.1 for both OpenAI models. Versions 1.101.3 and 1.103.1 list temperature but reject that value before sending a request. The router checks the parameter list and validates the OpenAI value before including it. These checks used synthetic credentials. OpenAI and Anthropic were mocked only.
+LiteLLM 1.101.3 lists temperature for Claude Sonnet 5.5, but the downloaded model map disables sampling for that model. With this map, LiteLLM rejects 0.1 before sending the request. Both default OpenAI models also reject 0.1 during local validation with reasoning active.
+
+The configuration allowlist sends temperature only to Gemini 4 Hydrogen. Gemini Flash omits it even when the adapter would supply a default. Downloaded metadata does not select the sampling policy. If LiteLLM raises an UnsupportedParamsError naming temperature, the router retries once without that field. OpenAI and Anthropic temperature handling was tested with mocked HTTP only. Acceptance by their real APIs remains unverified.
 
 ## Step 3: Run it
 
