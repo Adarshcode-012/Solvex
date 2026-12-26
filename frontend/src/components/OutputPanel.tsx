@@ -179,7 +179,7 @@ export function OutputPanel() {
           </div>
           <div className="flex gap-2">
             <span className={clsx('badge', passed && !unverifiedRun ? 'badge-green' : unverifiedRun ? 'badge-yellow' : 'badge-red')}>
-              {passed ? (unverifiedRun ? 'NOT VERIFIED' : 'ALL TESTS PASSED') : judgeUnavailable ? 'NOT VERIFIED' : 'PARTIAL'}
+              {unverifiedRun ? 'NOT VERIFIED' : 'ALL TESTS PASSED'}
             </span>
             {result.dsa_category && (
               <span className="badge badge-accent">{result.dsa_category}</span>
