@@ -1,3 +1,4 @@
+import { credentials } from './credentials'
 import axios from 'axios'
 import type {
   SolveResult, UsageStats, AiConfig, ExplanationResponse,
@@ -21,6 +22,7 @@ export function formatApiError(detail: unknown): string | null {
   if (
     (
       value.code === 'ai_auth_failed' ||
+      value.code === 'server_busy' ||
       value.code === 'ai_key_missing' ||
       value.code === 'ai_provider_timeout'
     ) &&
@@ -40,6 +42,7 @@ export function formatApiErrorForResponse(detail: unknown, status?: number): str
 }
 
 client.interceptors.request.use((config) => {
+  if (config.baseURL === BASE_URL) credentials.attach(config.method ?? "", config.url ?? "", config.headers)
   const csrf = document.cookie
     .split('; ')
     .find((cookie) => cookie.startsWith('solvex_csrf='))
@@ -51,12 +54,18 @@ client.interceptors.request.use((config) => {
 client.interceptors.response.use(
   (res) => res,
   (err) => {
+    const safe = (value: unknown) => credentials.safe(typeof value === 'string' ? value : '', err.config?.headers)
+    if (err.response?.status === 404 && err.config?.url?.startsWith('/solve/jobs/')) {
+      return Promise.reject(new Error('The job expired or the server restarted. Please retry.'))
+    }
     const detail = err.response?.data?.detail
     if (detail && typeof detail === 'object' && detail.error === 'rate_limit') {
       return Promise.reject({
         type: 'rate_limit',
-        ...detail,
-        retryAfter: err.response?.headers?.['retry-after'],
+        ai: safe(detail.ai),
+        ai_label: safe(detail.ai_label),
+        message: safe(detail.message),
+        retryAfter: safe(err.response?.headers?.['retry-after']),
       })
     }
     const message =
@@ -64,16 +73,24 @@ client.interceptors.response.use(
       err.message ??
       'Unknown error'
     const requestId = err.response?.data?.request_id ?? err.response?.headers?.['x-request-id']
-    return Promise.reject(new Error(
+    return Promise.reject(new Error(safe(
       err.response
         ? message + (requestId ? ` (Request ID: ${requestId})` : '')
         : `network_error: ${message}`
-    ))
+    )))
   }
 )
 
 
+let configPromise: Promise<AiConfig> | undefined
+
 export const api = {
+  async solverAvailable(signal: AbortSignal): Promise<boolean> {
+    const { data } = await client.get('/solve/availability', { signal, timeout: 5000 })
+    if (typeof data?.available !== 'boolean') throw new Error('Invalid availability response')
+    return data.available
+  },
+
   health(): Promise<HealthStatus> {
     return client.get('/health').then((r) => r.data)
   },
@@ -97,11 +114,17 @@ export const api = {
     language: Language,
     manualOverrides?: Record<string, string> | null,
   ): Promise<{ job_id: string; max_seconds?: number }> {
-    return client.post('/solve/jobs', {
+    const id = crypto.randomUUID()
+    const submit = () => client.post('/solve/jobs', {
       problem,
       language,
       manual_ai_overrides: manualOverrides ?? null,
-    }).then((r) => r.data)
+    }, { headers: { 'Idempotency-Key': id } }).then((r) => r.data)
+    return submit().catch((error) => {
+      if (error instanceof Error && error.message.startsWith('network_error:') &&
+          document.cookie.includes('solvex_csrf=')) return submit()
+      throw error
+    })
   },
 
   getSolveJob(jobId: string): Promise<SolveJobSnapshot> {
@@ -147,7 +170,10 @@ export const api = {
   },
 
   getAiConfig(): Promise<AiConfig> {
-    return client.get('/ai-config').then((r) => r.data)
+    return configPromise ??= client.get('/ai-config').then((r) => r.data).catch((e) => {
+      configPromise = undefined
+      throw e
+    })
   },
 
   getBrainStats(): Promise<BrainStats> {

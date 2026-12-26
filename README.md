@@ -1,53 +1,42 @@
 # SolveX
 
-A multi-agent competitive-programming solver. Give it a DSA problem (as text or a screenshot), and a five-stage agent pipeline analyzes it, plans an approach, writes a solution, reviews it, and verifies it against sample test cases before returning it.
+SolveX analyzes a programming problem, plans an algorithm, generates code and reviews the result. Local development supports text and screenshots. Public BYOK accepts text jobs only. Sample execution requires Judge0.
+
+## Bring your own key
+
+Open AI Config and add any combination of Gemini, OpenAI and Anthropic keys. Choose Save changes. Blank fields keep existing keys. Use Remove and save to forget one key, or refresh to forget them all. Providers can bill your account. With all three keys and automatic routing, Gemini analyzes, Anthropic plans and reviews, and OpenAI writes code. Solver assignments show the available alternatives for each role.
+
+The [free deployment](DEPLOYMENT.md) supports text jobs only. Render sleeps after 15 idle minutes, takes about a minute to wake and loses local history on restart. One solve runs at a time. A typical first pass uses four model calls. The default cap is 12 attempts including retries, and an error can stop a run earlier. Vercel Hobby is for personal, non-commercial use.
 
 ## How it works
 
-Each solve request runs through five agents, orchestrated as a LangGraph state machine:
+LangGraph coordinates up to five stages. A provider error can stop a job before judging.
 
 1. **Analyzer** — parses the problem statement into structured constraints, category, and sample I/O.
 2. **Strategist** — picks an algorithmic approach given the constraints.
 3. **Coder** — writes the solution in the requested language.
 4. **Reviewer** — checks the solution for correctness/style issues before it's judged.
-5. **Judge** — runs the code against sample test cases via [Judge0](https://rapidapi.com/judge0-official/api/judge0-ce) and loops back to the Coder with feedback if it fails.
+5. **Judge** — uses [Judge0](https://rapidapi.com/judge0-official/api/judge0-ce) when configured. A failing test can send the code back for revision within the iteration limit. Missing or unavailable judging ends the run without verification.
 
-A memory layer (episodic, semantic, procedural, temporal — backed by local JSON + ChromaDB) lets the pipeline learn from past attempts over time, and requests are routed across Claude, GPT-4o, and Gemini depending on which model each agent role is best suited for, with automatic fallback if a provider is unavailable.
+A memory layer (episodic, semantic, procedural, temporal — backed by local JSON + ChromaDB) lets the pipeline learn from past attempts over time, and the router selects available model aliases for each role. BYOK uses only the keys submitted for that request. If a preferred key is missing, automatic selection tries Anthropic, OpenAI and Gemini in that order. Provider errors do not trigger a switch to another provider.
 
 ## Stack
 
 - **Backend**: FastAPI, LangGraph, LiteLLM (multi-provider AI routing), ChromaDB
 - **Frontend**: React, TypeScript, Vite, Tailwind
-- **Runtime**: Python 3.13 and Node.js 20.19+
+- **Runtime**: Python 3.13 and Node.js 22.x (22.20 or later in that series for the full toolchain)
 
 ## Getting started
 
-See [`SETUP.md`](./SETUP.md) for full setup instructions, including generating the API secret key and configuring environment variables for both local development and production deployment.
-
-Quick version:
-
-```bash
-# Backend
-cd backend
-python -m venv venv && source venv/bin/activate   # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env   # then fill in your API keys
-.\venv\Scripts\python.exe -u dev_server.py 2>&1 | Tee-Object -FilePath .\dev.log 2>&1 | Tee-Object -FilePath .\dev.log
-
-# Frontend (separate terminal)
-cd frontend
-npm install
-cp .env.example .env
-npm run dev
-```
-
-Open `http://localhost:5173`.
+Follow [SETUP.md](./SETUP.md) for local BYOK setup with Python 3.13 and Node 22.x. Start the backend and frontend in separate terminals. Enter provider keys in AI Config. Keep them out of frontend environment variables.
 
 ## Configuration
 
-All configuration is via environment variables — see `backend/.env.example` and `frontend/.env.example` for the full list. At minimum you'll need one AI provider key (Anthropic, OpenAI, or Gemini). Guest session secrets are optional in development and required only in production: set `GUEST_SESSION_SECRET` or `APP_SECRET_KEY`. Set `MEMORY_BACKEND=chroma` for vector memory or `MEMORY_BACKEND=json` for the explicit JSON backend.
+See `backend/.env.example` and `frontend/.env.example` for example settings. In server-key mode, generation requires a configured provider key. Production also requires a guest session secret, HTTPS origins and Redis configuration. See [DEPLOYMENT.md](DEPLOYMENT.md) for the settings for each mode.
 
-A Judge0 API key is optional: without it, the Judge step is skipped and results are marked `unverified` rather than pretending to have compiled and run the code.
+Only a result with status `passed` counts as verified against the supplied samples. Without a Judge0 key, generated code can still be returned as `unverified`. Gemini was tested live (partially). OpenAI and Anthropic were mocked only. Live Judge0 execution remains unverified.
+
+The router omits temperature for OpenAI and Anthropic. Temperature handling for both providers was tested with mocked HTTP only. Acceptance by their real APIs remains unverified. See the [offline compatibility checks](docs/CHECK_MODELS.md).
 
 ### If you see a rate limit
 
@@ -55,12 +44,7 @@ Gemini quotas are applied to the Google Cloud project, so replacing an API key
 from the same project does not reset the quota. In Google AI Studio, open the
 project's **Rate limits** page and check the model row and the request-per-minute,
 token-per-minute, and request-per-day limits against current usage. A few solves
-can exhaust a free-tier quota when a thinking model is selected. Lower usage by
-setting `MODEL_FAST` to a cheaper same-provider model for Analyzer and Reviewer,
-setting the per-role `*_MAX_TOKENS` limits, or reducing the number of retries
-with `JUDGE_MAX_ITERATIONS`. The installed LiteLLM version does not expose a
-documented Gemini reasoning-effort control, so `AI_REASONING_EFFORT` is not
-configured by this application.
+can exhaust a free-tier quota. Server-key mode supports `MODEL_FAST` for the Analyzer and Reviewer when the provider matches. BYOK uses the approved model list. For Gemini 4 Hydrogen, the Strategist and Coder request a low thinking level. Token limits and `JUDGE_MAX_ITERATIONS` also affect usage.
 
 ## Deployment
 
@@ -72,12 +56,7 @@ MIT
 
 # Run locally on Windows
 
-Use two PowerShell terminals from the repository root. The backend loads
-`backend/.env` relative to `backend/config.py` and uses valid process environment
-keys when supplied.
-Changes saved to backend/.env trigger the backend development reloader.
-Changes to keys set in the terminal process environment require restarting
-the backend terminal.
+The optional development launcher below uses port 8001. For local BYOK, first complete the environment setup in [SETUP.md](SETUP.md) and use the same backend shell. Restart the backend after changing process environment variables. BYOK ignores server provider keys.
 
 Backend terminal:
 
@@ -106,12 +85,7 @@ two commands and URLs. Run the backend command in a visible
 terminal so Windows can deliver Uvicorn's reload control event; run the frontend
 command in a second terminal.
 
-To confirm Gemini routing from the backend startup log, run this from the
-repository root after the backend starts:
-
-```powershell
-Select-String -Path .\backend\dev.log -Pattern "ai_keys_loaded.*configured=\['gemini'\]"
-```
+With BYOK, startup logs cannot confirm per-request routing. After an intentional solve, check the provider labels in the result or the model and role in the backend `ai_call` events. Keep credentials and request bodies out of logs.
 
 If the browser shows a Vite “Not Found” response, verify that the backend is
 running on 8001, the frontend terminal has `DEV_API_PORT` set to 8001, and the
@@ -123,5 +97,4 @@ changing its environment variable. Check the backend with
 
 Solve jobs are stored in local SQLite (`backend/memory/data/solve_jobs.sqlite3`).
 This job runner supports a single instance only. A restart loses running jobs;
-their next poll returns `job_not_found`. Completed snapshots remain available
-to the guest who created them.
+their next poll returns `job_not_found`. Completed snapshots are guest-scoped and expire after one hour. Restart recovery requires the database and the guest session to survive.

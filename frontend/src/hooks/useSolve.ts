@@ -1,4 +1,5 @@
-import { useCallback } from 'react'
+import { credentials } from '@/utils/credentials'
+import { useCallback, useEffect } from 'react'
 import toast from 'react-hot-toast'
 import { api } from '@/utils/api'
 import { useSolveStore } from '@/store/useSolveStore'
@@ -25,6 +26,34 @@ function isRateLimitError(err: unknown): err is RateLimitError {
 
 export function useSolve() {
   const store = useSolveStore()
+  const busy = store.error?.startsWith('server_busy:') ?? false
+
+  useEffect(() => {
+    if (!busy) return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    async function check() {
+      try {
+        const available = await api.solverAvailable(controller.signal)
+        if (controller.signal.aborted) return
+        if (available) {
+          useSolveStore.getState().setError(null)
+          toast.success('Solver available. Select Solve to try again.')
+        } else {
+          timer = setTimeout(check, 5000)
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          useSolveStore.getState().setError('Could not check solver availability. Try again when connected.')
+        }
+      }
+    }
+    timer = setTimeout(check, 3000)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [busy])
 
   const applyPipelineEvents = useCallback(
     (result: SolveResult) => {
@@ -53,9 +82,13 @@ export function useSolve() {
   }, [store])
 
   const solve = useCallback(async () => {
-    const { problem, language, imageFile, aiMode, manualOverrides, solving } = store
+    const { problem, language, imageFile, aiMode, manualOverrides } = store
 
-    if (solving) return
+    if (useSolveStore.getState().solving || busy) return
+    if (store.aiConfig?.byok !== false && !credentials.ready()) {
+      store.setShowAiPanel(true)
+      return
+    }
     if (!problem.trim() && !imageFile) {
       toast.error('Enter a problem or upload a screenshot.')
       return
@@ -64,7 +97,9 @@ export function useSolve() {
     store.setSolving(true)
     store.resetPipeline()
 
+    const wake = setTimeout(() => toast.loading('Waking up the server (can take ~1 minute)', { id: 'wake' }), 4000)
     try {
+      if (!store.aiConfig) store.setAiConfig(await api.getAiConfig())
       let result: SolveResult
 
       const overrides = aiMode === 'manual' && Object.keys(manualOverrides).length > 0
@@ -76,6 +111,8 @@ export function useSolve() {
         result = await api.solveImage(imageFile, language, problem, overrides)
       } else {
         const { job_id: jobId, max_seconds: maxSeconds } = await api.startSolveJob(problem, language, overrides)
+        clearTimeout(wake)
+        toast.dismiss('wake')
         const deadline = Date.now() + (maxSeconds ?? 900) * 1000
         while (true) {
           if (Date.now() >= deadline) throw new Error('Solving timed out. Please run it again.')
@@ -96,7 +133,10 @@ export function useSolve() {
                 retryAfter: job.error.retry_after ? String(job.error.retry_after) : undefined,
               }
             }
-            throw new Error((job.error?.message ?? 'Solve failed.') +
+            const hint = job.error?.code === 'ai_unavailable' && job.error.message?.startsWith('gemini/') && credentials.has('gemini')
+              ? ' You can select another Gemini model above and solve again.'
+              : ''
+            throw new Error((job.error?.message ?? 'Solve failed.') + hint +
               (job.error?.request_id ? ` (Request ID: ${job.error.request_id})` : ''))
           }
         }
@@ -108,32 +148,35 @@ export function useSolve() {
       if (result.status === 'passed') {
         toast.success(`Solved in ${result.iterations_used} iteration${result.iterations_used !== 1 ? 's' : ''}!`)
       } else {
-        toast('Best attempt shown — could not pass all tests.', { icon: '⚠️' })
+        toast('Unverified solution. Check it before submitting.', { icon: '⚠️' })
       }
 
-      api.getUsage().then(store.setUsage).catch(() => {})
+
 
     } catch (err: unknown) {
       if (isRateLimitError(err)) {
-        const aiLabel = err.ai_label ?? 'SolveX'
+        const aiLabel = credentials.safe(err.ai_label || 'SolveX')
         store.setRateLimitInfo({
-          ai: err.ai ?? 'system',
+          ai: credentials.safe(err.ai || 'system'),
           ai_label: aiLabel,
-          message: err.message ?? 'Rate limit reached.',
+          message: credentials.safe(err.message || 'Rate limit reached.'),
           retryAfterSeconds: err.retryAfter ? Number(err.retryAfter) : undefined,
         })
-        AGENT_ORDER.forEach((r) => store.setStepStatus(r, 'failed'))
         toast.error(`${aiLabel} rate limit hit. Switch AI or wait for reset.`)
       } else {
-        const message = err instanceof Error ? err.message : 'Unexpected error'
+        const message = err instanceof Error ? credentials.safe(err.message) : 'Unexpected error'
         store.setError(message)
-        AGENT_ORDER.forEach((r) => store.setStepStatus(r, 'failed'))
-        toast.error(message)
+        if (!message.startsWith('server_busy:')) toast.error(message)
+      }
+      for (const step of useSolveStore.getState().pipelineSteps) {
+        if (step.status === 'active') store.setStepStatus(step.role, 'failed')
       }
     } finally {
+      clearTimeout(wake)
+      toast.dismiss('wake')
       store.setSolving(false)
     }
-  }, [store, applyPipelineEvents, applyLiveEvents])
+  }, [store, applyPipelineEvents, applyLiveEvents, busy])
 
-  return { solve }
+  return { solve, busy }
 }

@@ -16,6 +16,15 @@ describe('OutputPanel status rendering', () => {
     expect(screen.getByText('ALL TESTS PASSED')).toBeInTheDocument()
   })
 
+  it.each(['unverified', 'compiled_only', 'judge_unavailable', 'max_retries'] as const)(
+    'keeps code and labels %s as not verified', status => {
+      useSolveStore.getState().setResult(makeResult({ status, verified: false }))
+      render(<OutputPanel />)
+      expect(screen.getByText('NOT VERIFIED')).toBeInTheDocument()
+      expect(document.querySelector('.cm-content')?.textContent).toContain('print(1)')
+    },
+  )
+
   it('renders an unverified result', () => {
     useSolveStore.getState().setResult(makeResult({ status: 'unverified', verified: false }))
     render(<OutputPanel />)

@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type {
-  Language, AiMode, SolveResult, UsageStats,
+  Provider, Language, AiMode, SolveResult, UsageStats,
   AiConfig, PipelineStep, AgentRole,
 } from '@/types'
 
@@ -17,6 +17,7 @@ function makeInitialSteps(): PipelineStep[] {
 }
 
 interface SolveStore {
+  connectedProviders: Provider[]
   problem:    string
   language:   Language
   imageFile:  File | null
@@ -60,6 +61,7 @@ interface SolveStore {
 }
 
 export const useSolveStore = create<SolveStore>((set) => ({
+  connectedProviders: [],
   problem:         '',
   language:        'python',
   imageFile:       null,
@@ -84,7 +86,10 @@ export const useSolveStore = create<SolveStore>((set) => ({
   setAiMode:        (m)    => set({ aiMode: m }),
   setManualOverride:(role, ai) =>
     set((s) => ({ manualOverrides: { ...s.manualOverrides, [role]: ai } })),
-  setAiConfig:      (c)    => set({ aiConfig: c }),
+  setAiConfig:      (c)    => set((s) => ({
+    aiConfig: c,
+    showAiPanel: !!c.byok && (s.showAiPanel || (!s.aiConfig && !s.connectedProviders.length)),
+  })),
   setUsage:         (u)    => set({ usage: u }),
   setSolving:       (v)    => set({ solving: v }),
   setResult:        (r)    => set({ result: r }),

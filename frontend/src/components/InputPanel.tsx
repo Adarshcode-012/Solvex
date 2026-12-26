@@ -1,200 +1,93 @@
-import { useCallback, useRef, useState } from 'react'
-import { clsx } from 'clsx'
-import { Settings2, ImagePlus, Zap, X } from 'lucide-react'
-import CodeMirror from '@uiw/react-codemirror'
-import { python } from '@codemirror/lang-python'
-import { cpp } from '@codemirror/lang-cpp'
-import { java } from '@codemirror/lang-java'
-import { oneDark } from '@codemirror/theme-one-dark'
+import { useRef, useState } from 'react'
+import { BookOpen, ChevronDown, FileText, ImagePlus, LoaderCircle, Play, Trash2, X } from 'lucide-react'
+import CodeMirror, { EditorView } from '@uiw/react-codemirror'
+import toast from 'react-hot-toast'
 import { useSolveStore } from '@/store/useSolveStore'
-import { AiConfigPanel } from './AiConfigPanel'
 import { useSolve } from '@/hooks/useSolve'
-import type { Language } from '@/types'
 
-const LANGUAGES: { value: Language; label: string }[] = [
-  { value: 'python', label: 'Python' },
-  { value: 'cpp',    label: 'C++' },
-  { value: 'java',   label: 'Java' },
+const examples = [
+  ['Two Sum', 'Given an array of integers and a target, return the indices of two distinct elements that add up to the target. Exactly one pair exists.\n\nInput: nums = [2, 7, 11, 15], target = 9\nOutput: [0, 1]'],
+  ['Valid Parentheses', 'Determine whether every opening bracket has a matching closing bracket in the correct order. The string contains only (), [] and {}.\n\nInput: "([])"\nOutput: true\n\nInput: "([)]"\nOutput: false'],
+  ['Maximum Subarray', 'Find the largest possible sum of a nonempty contiguous subarray of the given integer array.\n\nInput: [-2, 1, -3, 4, -1, 2, 1, -5, 4]\nOutput: 6'],
 ]
 
-function getLangExtension(lang: Language) {
-  if (lang === 'python') return [python()]
-  if (lang === 'cpp')    return [cpp()]
-  return [java()]
-}
-
-const PLACEHOLDER = `Paste your competitive programming problem here...
-
-Example:
-Given an array of integers and a target, return the indices
-of two numbers that add up to target.
-
-Constraints:
-  2 ≤ n ≤ 10^5
-  -10^9 ≤ nums[i] ≤ 10^9
-
-Input:  nums = [2,7,11,15], target = 9
-Output: [0,1]
-
-Press Ctrl+Enter to solve ⚡`
+const editorOptions = [EditorView.lineWrapping, EditorView.contentAttributes.of({ 'aria-label': 'Problem statement' })]
 
 export function InputPanel() {
-  const {
-    problem, setProblem,
-    language, setLanguage,
-    imageFile, setImageFile,
-    solving, showAiPanel, setShowAiPanel,
-  } = useSolveStore()
-
-  const { solve } = useSolve()
-  const fileRef   = useRef<HTMLInputElement>(null)
+  const { problem, setProblem, imageFile, setImageFile, solving, aiConfig, resetPipeline } = useSolveStore()
+  const { solve, busy } = useSolve()
+  const fileRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
+  const canUpload = aiConfig && !aiConfig.jobs_only && !solving
 
-  const handleFile = useCallback((file: File) => {
-    if (!file.type.startsWith('image/')) return
+  function attach(file?: File) {
+    if (!file || !canUpload) return
+    if (!file.type.startsWith('image/')) return toast.error('Choose an image file.')
     setImageFile(file)
-  }, [setImageFile])
+  }
 
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault()
-    setDragging(false)
-    const file = e.dataTransfer.files[0]
-    if (file) handleFile(file)
-  }, [handleFile])
-
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.ctrlKey && e.key === 'Enter') solve()
-  }, [solve])
+  function replaceProblem(text: string) {
+    if ((problem.trim() || imageFile) && !confirm(text ? 'Replace the current problem and solution?' : 'Clear the problem and solution?')) return
+    setProblem(text)
+    setImageFile(null)
+    resetPipeline()
+  }
 
   return (
-    <div className="flex flex-col h-full overflow-hidden relative">
-      <div className="flex items-center justify-between px-4 py-2.5 border-b border-border bg-surface shrink-0">
-        <span className="text-[10px] font-bold tracking-[2px] uppercase text-dim">
-          Problem Input
-        </span>
-        <div className="flex items-center gap-2">
-          <div className="flex gap-1">
-            {LANGUAGES.map((l) => (
-              <button
-                key={l.value}
-                onClick={() => setLanguage(l.value)}
-                className={clsx(
-                  'px-3 py-1 rounded-lg border text-[11px] font-mono font-medium transition-all duration-150',
-                  language === l.value
-                    ? 'bg-accent border-accent text-white'
-                    : 'border-border2 text-mid hover:border-accent hover:text-accent'
-                )}
-              >
-                {l.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="w-px h-4 bg-border2" />
-
-          <button
-            onClick={() => setShowAiPanel(!showAiPanel)}
-            className={clsx(
-              'flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all duration-150',
-              showAiPanel
-                ? 'border-purple text-purple bg-purple/10'
-                : 'border-border2 text-mid hover:border-purple hover:text-purple'
-            )}
-          >
-            <Settings2 size={12} />
-            AI Config
-          </button>
+    <section className="pane problem" aria-label="Problem"
+      onKeyDown={event => {
+        if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+          event.preventDefault()
+          solve()
+        }
+      }}
+      onDragOver={event => {
+        if (!event.dataTransfer.types.includes('Files')) return
+        event.preventDefault()
+        setDragging(Boolean(canUpload))
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={event => {
+        event.preventDefault()
+        setDragging(false)
+        attach(event.dataTransfer.files[0])
+      }}>
+      <div className="pane-heading">
+        <h2><FileText />Problem statement</h2>
+        <div className="flex items-center">
+          {aiConfig && !aiConfig.jobs_only && (
+            <button className="icon-button" title="Upload screenshot" aria-label="Upload screenshot"
+              disabled={solving} onClick={() => fileRef.current?.click()}><ImagePlus /></button>
+          )}
+          <input ref={fileRef} type="file" accept="image/*" hidden
+            onChange={event => { attach(event.target.files?.[0]); event.target.value = '' }} />
+          <button className="icon-button" aria-label="Clear problem" title="Clear problem"
+            disabled={solving || (!problem && !imageFile)} onClick={() => replaceProblem('')}><Trash2 /></button>
         </div>
-
-        {showAiPanel && <AiConfigPanel onClose={() => setShowAiPanel(false)} />}
       </div>
-
-      <div className="flex-1 flex flex-col p-4 gap-3 overflow-y-auto" onKeyDown={handleKeyDown}>
-        <div className="flex-1 min-h-[240px] rounded-xl overflow-hidden border border-border focus-within:border-accent transition-colors duration-200">
-          <CodeMirror
-            value={problem}
-            onChange={setProblem}
-            extensions={getLangExtension(language)}
-            theme={oneDark}
-            placeholder={PLACEHOLDER}
-            style={{ fontSize: 13, height: '100%', minHeight: 240 }}
-            basicSetup={{
-              lineNumbers:       false,
-              foldGutter:        false,
-              highlightActiveLine: false,
-            }}
-          />
-        </div>
-
-        <div
-          onClick={() => fileRef.current?.click()}
-          onDrop={handleDrop}
-          onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
-          onDragLeave={() => setDragging(false)}
-          className={clsx(
-            'border-2 border-dashed rounded-xl p-4 text-center cursor-pointer transition-all duration-200 text-[12px]',
-            imageFile
-              ? 'border-green text-green bg-green/5'
-              : dragging
-              ? 'border-accent text-accent bg-accent/5'
-              : 'border-border2 text-dim hover:border-accent hover:text-accent hover:bg-accent/5'
-          )}
-        >
-          {imageFile ? (
-            <div className="flex items-center justify-center gap-2">
-              <span>✅ {imageFile.name}</span>
-              <button
-                onClick={(e) => { e.stopPropagation(); setImageFile(null) }}
-                className="text-mid hover:text-red transition-colors"
-              >
-                <X size={14} />
-              </button>
-            </div>
-          ) : (
-            <div className="flex items-center justify-center gap-2">
-              <ImagePlus size={14} />
-              <span>Drop screenshot or click to upload · Claude Vision reads it directly</span>
-            </div>
-          )}
-        </div>
-        <input
-          ref={fileRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={(e) => e.target.files?.[0] && handleFile(e.target.files[0])}
-        />
-
-        <button
-          onClick={solve}
-          disabled={solving}
-          className="btn-primary flex items-center justify-center gap-2"
-        >
-          {solving ? (
-            <>
-              <span className="flex gap-1">
-                {[0, 1, 2].map((i) => (
-                  <span
-                    key={i}
-                    className="w-1.5 h-1.5 rounded-full bg-accent"
-                    style={{ animation: `blink 1.2s ease-in-out ${i * 0.2}s infinite` }}
-                  />
-                ))}
-              </span>
-              Agents working...
-            </>
-          ) : (
-            <>
-              <Zap size={15} />
-              SOLVE WITH 5-AGENT PIPELINE
-            </>
-          )}
+      <CodeMirror className="statement" height="100%" value={problem} onChange={setProblem}
+        editable={!solving} extensions={editorOptions} placeholder="Paste or type your problem here…"
+        basicSetup={{ lineNumbers: false, foldGutter: false, highlightActiveLine: false, closeBrackets: false }} />
+      {imageFile && (
+        <button className="attachment" disabled={solving} onClick={() => setImageFile(null)}>
+          <span className="truncate">{imageFile.name}</span><X size={16} aria-label="Remove screenshot" />
         </button>
-
-        <p className="text-center text-[10px] text-dim">
-          Ctrl+Enter to solve
-        </p>
+      )}
+      {dragging && <div className="drop-target">Drop screenshot here</div>}
+      <div className="actions">
+        <label className="examples">
+          <BookOpen size={17} />Examples<ChevronDown size={14} />
+          <select aria-label="Load example" value="" disabled={solving}
+            onChange={event => replaceProblem(examples[Number(event.target.value)].join('\n\n'))}>
+            <option value="" disabled>Load example</option>
+            {examples.map(([title], index) => <option key={title} value={index}>{title}</option>)}
+          </select>
+        </label>
+        <button className="solve" onClick={solve} disabled={solving || busy}>
+          {busy ? 'Server busy' : solving ? <><LoaderCircle className="animate-spin" size={16} />Solving…</> :
+            <><Play fill="currentColor" size={14} />Solve<kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'} ↵</kbd></>}
+        </button>
       </div>
-    </div>
+    </section>
   )
 }

@@ -102,4 +102,5 @@ async def test_no_samples_is_compiled_only(monkeypatch):
     result = await all_agents.run_judge(make_state(sample_inputs=[], sample_outputs=[]))
 
     assert result["status"] == "compiled_only"
+    assert result["verified"] is False
     assert result["judge_passed"] is False

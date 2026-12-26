@@ -1,3 +1,35 @@
+# Free BYOK deployment
+
+Use this configuration for personal, non-commercial projects only under [Vercel Hobby](https://vercel.com/pricing). The Compose instructions below are for a separate self-hosted installation.
+
+| Setting | Public deployment |
+| --- | --- |
+| APP_ENV, BYOK_MODE | production, true |
+| MEMORY_BACKEND, JUDGE_MAX_ITERATIONS | json, 3 |
+| LITELLM_LOCAL_MODEL_COST_MAP | True |
+| GUEST_SESSION_SECRET | Strong random server-only secret from a password manager |
+| CORS_ORIGINS | Exact HTTPS production origin without a trailing slash |
+| REDIS_URL, RATE_LIMIT_STORAGE_URI | Authenticated Redis TCP URLs, both can use database 0 |
+| TRUSTED_PROXIES | Initially empty. Add only verified proxy addresses after observation |
+| ADMIN_TOKEN, provider keys, Judge0 key, MODEL_* | Leave unset |
+| VITE_API_URL | Leave unset so the browser uses /api |
+
+## Provisioning order
+
+1. Approve the branch push and each service or secret change separately. Create a Free Key Value instance in Singapore, enable internal authentication, leave external access disabled and use the password-bearing internal URL for both Redis settings. The normal production password check rejects an unauthenticated REDIS_URL. Keep REDIS_ALLOW_NO_AUTH off.
+2. Deploy render.yaml as a Blueprint from the approved branch. Use one free Docker web instance, one worker, backend root, Singapore, health path /health. Supply the sync:false values in the dashboard. While awaiting the final origin, use https://pending.invalid for CORS. Check /health and time a cold start. CORS alone does not prevent direct API requests.
+3. Replace only replace-with-render-service.onrender.com in frontend/vercel.json with the actual Render hostname. After approval, publish that change and import the branch into Vercel. Select frontend as root, Node 22.x, npm ci, npm run build and dist. Set the Render CORS origin to the actual Vercel production origin and redeploy.
+4. Before accepting traffic, inspect the immediate peer and forwarded IP chain in a short-lived, operator-controlled diagnostic on staging. Collect only addresses for your test clients, never full headers. Compare direct and rewritten traffic from two distinct networks with and without a forged leftmost address. Configure only confirmed proxy hops. Verify five requests per guest per minute, ten per IP per minute across guests and 100 per IP per day. A forged header must leave the same bucket exhausted while the second network retains its own budget. Remove diagnostics. Uvicorn proxy rewriting is disabled so the app evaluates the original peer.
+5. Check guest and CSRF cookies on the Vercel origin, POST acceptance, same-ID replay, key clearing on refresh and absence of credentials in logs and GETs. Verify 404 for the admin routes, brain reset, OpenAPI and docs. Test three overlapping submissions and record peak Render memory against 512 MiB. Stop if OOM occurs. Measure job duration through the rewrite. Image solves, synchronous solves and explanations are disabled in public BYOK because one provider call can take 120 seconds.
+
+## Redis and free limits
+
+[Render Key Value](https://render.com/docs/key-value) is the simplest same-region option. [Free pricing](https://render.com/pricing) includes 25 MB and 50 connections. One free instance per workspace loses all counters and idempotency mappings on Redis restart. A web restart alone loses local files, independent of Redis. [Upstash Free](https://upstash.com/pricing/redis) provides 250 MB, 10 GB bandwidth and 500,000 monthly commands, with [persistent writes](https://upstash.com/docs/redis/features/durability). Use its password-bearing [TLS TCP URL](https://upstash.com/docs/redis/troubleshooting/econn_reset) with rediss://. Budget multiple commands per submission and test Lua rate limiting. Both options can share database 0 because usage and rate limiting have separate key prefixes. BYOK skips global usage writes. No second logical database is required.
+
+[Free Render web services](https://render.com/docs/free) sleep after 15 idle minutes and can take about a minute to wake. Local job history and guest memory disappear on spin-down, restart or deploy. Only one generation runs at a time. Busy requests receive 429 and Retry-After. The default AI_MAX_CALLS_PER_SOLVE cap is 12 model attempts including retries. An early failure may use fewer than four. Without a Judge0 key results are unverified.
+
+# Self-hosted server-key mode
+
 # SolveX Deployment
 
 ## Required configuration

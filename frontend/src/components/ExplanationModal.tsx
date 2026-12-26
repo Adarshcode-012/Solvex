@@ -1,37 +1,18 @@
 import { X } from 'lucide-react'
 import { useSolveStore } from '@/store/useSolveStore'
+import { Dialog } from './Dialog'
 
 export function ExplanationModal() {
   const { showExplanation, explanationText, setShowExplanation } = useSolveStore()
-
   if (!showExplanation || !explanationText) return null
-
+  const close = () => setShowExplanation(false)
   return (
-    <div
-      className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-6"
-      onClick={() => setShowExplanation(false)}
-    >
-      <div
-        className="bg-surface2 border border-border2 rounded-2xl w-full max-w-2xl max-h-[80vh] flex flex-col shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-5 py-4 border-b border-border">
-          <span className="text-[11px] font-bold tracking-[1.5px] uppercase text-mid">
-            📚 Algorithm Explanation
-          </span>
-          <button
-            onClick={() => setShowExplanation(false)}
-            className="text-dim hover:text-mid transition-colors"
-          >
-            <X size={18} />
-          </button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5">
-          <pre className="text-[13px] leading-relaxed text-mid whitespace-pre-wrap font-mono">
-            {explanationText}
-          </pre>
-        </div>
+    <Dialog title="Algorithm explanation" variant="explanation" close={close}>
+      <div className="pane-heading">
+        <h2>Algorithm explanation</h2>
+        <button className="icon-button" aria-label="Close" onClick={close}><X /></button>
       </div>
-    </div>
+      <pre className="p-5 text-sm leading-relaxed text-mid whitespace-pre-wrap break-words">{explanationText}</pre>
+    </Dialog>
   )
 }

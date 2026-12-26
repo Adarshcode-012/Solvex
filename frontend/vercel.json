@@ -1,0 +1,11 @@
+{
+  "headers": [
+    { "source": "/api/(.*)", "headers": [{ "key": "Cache-Control", "value": "no-store" }] }
+  ],
+  "rewrites": [
+    { "source": "/api/health/detailed", "destination": "/disabled" },
+    { "source": "/api/usage/reset", "destination": "/disabled" },
+    { "source": "/api/brain/reset", "destination": "/disabled" },
+    { "source": "/api/:path*", "destination": "https://replace-with-render-service.onrender.com/:path*" }
+  ]
+}

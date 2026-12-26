@@ -1,11 +1,13 @@
+import { providerLabel } from '@/types'
+import { credentials } from '@/utils/credentials'
 import { useState } from 'react'
 import { clsx } from 'clsx'
-import { Copy, Check, ChevronDown, ChevronRight, Zap } from 'lucide-react'
+import { Copy, Check, ChevronDown, ChevronRight } from 'lucide-react'
 import CodeMirror from '@uiw/react-codemirror'
 import { python } from '@codemirror/lang-python'
 import { cpp } from '@codemirror/lang-cpp'
 import { java } from '@codemirror/lang-java'
-import { oneDark } from '@codemirror/theme-one-dark'
+
 import toast from 'react-hot-toast'
 import { useSolveStore } from '@/store/useSolveStore'
 import { api } from '@/utils/api'
@@ -44,6 +46,7 @@ function Collapsible({
   return (
     <div className="card">
       <button
+        aria-expanded={open}
         onClick={() => setOpen(!open)}
         className="card-header w-full text-left hover:bg-surface2 transition-colors"
       >
@@ -56,7 +59,7 @@ function Collapsible({
 }
 
 export function OutputPanel() {
-  const { result, error, rateLimitInfo, solving, language, problem, setExplanationText, setShowExplanation } = useSolveStore()
+  const { aiConfig, setShowAiPanel, result, error, rateLimitInfo, solving, problem, setExplanationText, setShowExplanation } = useSolveStore()
   const [explaining, setExplaining] = useState(false)
   const aiErrorCode = error?.match(/^(ai_auth_failed|ai_key_missing|ai_provider_timeout):\s*/)?.[1]
   const displayError = aiErrorCode
@@ -65,13 +68,14 @@ export function OutputPanel() {
 
   const requestExplanation = async () => {
     if (!problem.trim() || !result?.final_solution || explaining) return
+    if (aiConfig?.byok !== false && !credentials.ready()) return setShowAiPanel(true)
     setExplaining(true)
     try {
-      toast('Generating explanation...', { icon: '📚' })
+      toast('Generating explanation…')
       const res = await api.explain(
         problem,
         result.final_solution,
-        language,
+        result.language,
         result.chosen_approach,
         result.reasoning_chain,
       )
@@ -84,15 +88,12 @@ export function OutputPanel() {
     }
   }
 
-  if (!solving && !result && !error && !rateLimitInfo) {
+  if (!result && !error && !rateLimitInfo) {
     return (
-      <div className="flex flex-col items-center justify-center h-full gap-4 text-dim">
-        <Zap size={40} className="opacity-20" />
-        <p className="text-sm text-center max-w-[240px] leading-relaxed">
-          Paste a problem and hit Solve.<br />
-          The 5-agent pipeline will reason, strategize, code, review, and verify.
-        </p>
-        <p className="text-[11px] opacity-60">Ctrl+Enter to run</p>
+      <div className="empty-state">
+        <div className="illustration"><img src="/solution.svg" alt="" /></div>
+        <h3>{solving ? 'Solving your problem…' : 'Your solution will appear here'}</h3>
+        <p>{solving ? 'Follow the progress below.' : 'Run a problem to see code, complexity analysis and test results.'}</p>
       </div>
     )
   }
@@ -102,7 +103,7 @@ export function OutputPanel() {
       <div className="p-4">
         <div className="card">
           <div className="card-header">
-            <div className="card-title">⚠️ Rate Limit Reached</div>
+            <div className="card-title">Rate limit reached</div>
             <span className="badge badge-yellow">SWITCH AI</span>
           </div>
           <div className="p-4 space-y-2">
@@ -111,12 +112,22 @@ export function OutputPanel() {
                 <p className="text-[12px] text-mid">Try again in {rateLimitInfo.retryAfterSeconds} seconds.</p>
               )}
             <p className="text-[12px] text-mid leading-relaxed">
-              Go to <strong className="text-[#e2e4f0]">AI Config</strong> → Manual mode →
-              switch <strong className="text-[#e2e4f0]">{rateLimitInfo.ai_label}</strong> to another AI,
+              Go to <strong className="text-slate-900">AI Config</strong> and
+              choose a different provider,
               or wait for your limit to reset.
             </p>
           </div>
         </div>
+      </div>
+    )
+  }
+
+  if (error?.startsWith('server_busy:')) {
+    return (
+      <div role="status" className="p-5 text-sm space-y-2">
+        <h3 className="font-semibold">Waiting for the solver to free up</h3>
+        <p className="text-mid">{error.slice('server_busy:'.length).trim()}</p>
+        <p className="text-mid">You can keep editing. When Solve is available again, select it to submit.</p>
       </div>
     )
   }
@@ -133,7 +144,7 @@ export function OutputPanel() {
                   ? '⚠️ No AI provider key configured'
                   : aiErrorCode === 'ai_provider_timeout'
                     ? '⏱️ AI request timed out'
-                  : '❌ Error'}
+                  : 'Error'}
             </div>
             <span className="badge badge-red">{aiErrorCode ? 'ACTION REQUIRED' : 'FAILED'}</span>
           </div>
@@ -141,7 +152,9 @@ export function OutputPanel() {
             <p className="text-sm text-red">{displayError}</p>
             {error.startsWith('network_error:') && (
               <p className="text-[11px] text-mid">
-                Make sure the backend is running: <code className="font-mono bg-surface3 px-1.5 py-0.5 rounded">powershell -ExecutionPolicy Bypass -File .\scripts\dev.ps1</code>
+                {import.meta.env.DEV
+                  ? 'Make sure the backend is running and the Vite proxy points to its port.'
+                  : 'The server may be waking up. Check your connection and try again.'}
               </p>
             )}
           </div>
@@ -154,19 +167,19 @@ export function OutputPanel() {
 
   const passed = result.status === 'passed'
   const judgeUnavailable = result.status === 'unverified' || result.status === 'judge_unavailable'
-  const unverifiedRun = judgeUnavailable || (passed && result.verified === false)
+  const unverifiedRun = !passed || result.verified === false
 
   return (
-    <div className="flex flex-col gap-3 p-4 overflow-y-auto h-full">
+    <div className="flex flex-col gap-3 p-4">
 
       <div className="card">
         <div className="card-header">
           <div className="card-title">
-            {passed ? (unverifiedRun ? '⚠️ NOT VERIFIED' : '✅ VERIFIED') : judgeUnavailable ? '⚠️ NOT VERIFIED' : '⚠️ BEST ATTEMPT'}
+            Test results
           </div>
           <div className="flex gap-2">
             <span className={clsx('badge', passed && !unverifiedRun ? 'badge-green' : unverifiedRun ? 'badge-yellow' : 'badge-red')}>
-              {passed ? (unverifiedRun ? 'NOT VERIFIED' : 'ALL TESTS PASSED') : judgeUnavailable ? 'NOT VERIFIED' : 'PARTIAL'}
+              {unverifiedRun ? 'NOT VERIFIED' : 'ALL TESTS PASSED'}
             </span>
             {result.dsa_category && (
               <span className="badge badge-accent">{result.dsa_category}</span>
@@ -174,21 +187,21 @@ export function OutputPanel() {
           </div>
         </div>
         {unverifiedRun && (
-          <p className="px-4 pt-2 text-xs text-yellow-500">
-            Not verified — Judge0 not available. This solution was not confirmed by an external execution.
+          <p className="px-4 pt-2 text-xs text-yellow">
+            Unverified. {judgeUnavailable ? 'Judge0 not available.' : 'The solution has not passed all tests.'}
           </p>
         )}
         <div className="p-4 grid grid-cols-3 gap-3">
-          <div className="bg-surface border border-border rounded-xl p-3">
-            <div className="text-[9px] font-bold uppercase tracking-widest text-dim mb-1.5">Time</div>
-            <div className="font-mono text-base font-bold text-green truncate">{result.time_complexity || 'N/A'}</div>
+          <div className="min-w-0">
+            <div className="text-xs font-medium text-dim mb-1.5">Time</div>
+            <div className="font-mono text-base font-semibold break-words">{result.time_complexity || 'N/A'}</div>
           </div>
-          <div className="bg-surface border border-border rounded-xl p-3">
-            <div className="text-[9px] font-bold uppercase tracking-widest text-dim mb-1.5">Space</div>
-            <div className="font-mono text-base font-bold text-green truncate">{result.space_complexity || 'N/A'}</div>
+          <div className="min-w-0">
+            <div className="text-xs font-medium text-dim mb-1.5">Space</div>
+            <div className="font-mono text-base font-semibold break-words">{result.space_complexity || 'N/A'}</div>
           </div>
-          <div className="bg-surface border border-border rounded-xl p-3">
-            <div className="text-[9px] font-bold uppercase tracking-widest text-dim mb-1.5">Algorithm</div>
+          <div className="min-w-0">
+            <div className="text-xs font-medium text-dim mb-1.5">Algorithm</div>
             <div className="text-[11px] font-bold text-accent leading-tight">{result.chosen_approach || 'N/A'}</div>
           </div>
         </div>
@@ -196,11 +209,11 @@ export function OutputPanel() {
         {result.agents_ai_used && Object.keys(result.agents_ai_used).length > 0 && (
           <div className="px-4 pb-3 flex flex-wrap gap-2">
             {Object.entries(result.agents_ai_used).map(([role, ai]) => (
-              <span key={role} className="text-[10px] font-mono border border-border2 rounded-full px-2 py-0.5 text-mid">
-                {role}: {ai}
+              <span key={role} className="text-xs text-mid">
+                {role}: {providerLabel(ai)}
               </span>
             ))}
-            <span className="text-[10px] font-mono border border-border2 rounded-full px-2 py-0.5 text-dim">
+            <span className="text-xs text-dim">
               {result.iterations_used} iteration{result.iterations_used !== 1 ? 's' : ''}
             </span>
           </div>
@@ -220,22 +233,22 @@ export function OutputPanel() {
       {result.final_solution ? (
         <div className="card">
           <div className="card-header">
-            <div className="card-title">💻 {language.toUpperCase()} SOLUTION</div>
+            <div className="card-title">{result.language === 'cpp' ? 'C++' : result.language === 'java' ? 'Java' : 'Python'}</div>
             <div className="flex gap-2">
-              <button onClick={requestExplanation} className="btn text-[10px]" disabled={explaining}>
-                {explaining ? '⏳ Explaining...' : '💬 Explain'}
-              </button>
+              {!aiConfig?.jobs_only && <button onClick={requestExplanation} className="btn text-[10px]" disabled={explaining}>
+                {explaining ? 'Explaining…' : 'Explain'}
+              </button>}
               <CopyButton text={result.final_solution} />
             </div>
           </div>
           <div className="border-t border-border">
             <CodeMirror
               value={result.final_solution}
-              extensions={getLangExt(language)}
-              theme={oneDark}
+              extensions={getLangExt(result.language)}
+              theme="light"
               editable={false}
-              style={{ fontSize: 12 }}
-              basicSetup={{ lineNumbers: true, foldGutter: false }}
+              style={{ fontSize: '0.875rem' }}
+              basicSetup={{ lineNumbers: true, foldGutter: false, highlightActiveLine: false }}
             />
           </div>
         </div>
@@ -244,7 +257,7 @@ export function OutputPanel() {
       )}
 
       {result.reasoning_chain && (
-        <Collapsible title="🧠 AGENT REASONING">
+        <Collapsible title="Agent reasoning">
           <pre className="text-[12px] leading-relaxed text-mid whitespace-pre-wrap font-mono">
             {result.reasoning_chain}
           </pre>
@@ -252,12 +265,12 @@ export function OutputPanel() {
       )}
 
       {result.alternate_approaches?.length > 0 && (
-        <Collapsible title="🔀 ALTERNATE APPROACHES">
+        <Collapsible title="Alternate approaches">
           <div className="space-y-2">
             {result.alternate_approaches.map((alt, i) => (
-              <div key={i} className="bg-surface border border-border rounded-xl p-3">
+              <div key={i} className="min-w-0">
                 <div className="flex items-center gap-2 mb-1">
-                  <span className="text-[12px] font-semibold text-[#e2e4f0]">{alt.name}</span>
+                  <span className="text-[12px] font-semibold text-slate-900">{alt.name}</span>
                   <span className="font-mono text-[11px] text-accent">{alt.time_complexity}</span>
                 </div>
                 <p className="text-[11px] text-mid leading-relaxed">
@@ -272,7 +285,7 @@ export function OutputPanel() {
       {result.error_message && (
         <div className="card">
           <div className="card-header">
-            <div className="card-title">📝 Solver Note</div>
+            <div className="card-title">Solver note</div>
           </div>
           <div className="p-4">
             <p className="text-[12px] text-yellow leading-relaxed">{result.error_message}</p>
