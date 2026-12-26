@@ -86,7 +86,10 @@ export const useSolveStore = create<SolveStore>((set) => ({
   setAiMode:        (m)    => set({ aiMode: m }),
   setManualOverride:(role, ai) =>
     set((s) => ({ manualOverrides: { ...s.manualOverrides, [role]: ai } })),
-  setAiConfig:      (c)    => set((s) => ({ aiConfig: c, showAiPanel: c.byok ? s.showAiPanel : false })),
+  setAiConfig:      (c)    => set((s) => ({
+    aiConfig: c,
+    showAiPanel: !!c.byok && (s.showAiPanel || (!s.aiConfig && !s.connectedProviders.length)),
+  })),
   setUsage:         (u)    => set({ usage: u }),
   setSolving:       (v)    => set({ solving: v }),
   setResult:        (r)    => set({ result: r }),
