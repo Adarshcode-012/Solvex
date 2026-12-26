@@ -634,7 +634,22 @@ async def solve_text(request: Request, response: Response, req: SolveRequest, us
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@app.post("/solve/jobs", status_code=202, dependencies=[Depends(generation_credentials)])
+async def check_job_credentials(request: Request):
+    # Rejected requests never reach the endpoint's SlowAPI decorators.
+    if settings.byok_mode and not request.headers.get("X-LLM-Key"):
+        try:
+            count, ttl = _redis_window_hit(f"solvex:keyless:{get_client_ip(request)}", 60)
+        except Exception:
+            if settings.app_env == "production":
+                raise HTTPException(503, "Rate limiting is temporarily unavailable.") from None
+        else:
+            if count > 10:
+                raise HTTPException(429, "Too many missing credentials.", headers={"Retry-After": str(ttl)})
+
+
+@app.post("/solve/jobs", status_code=202, dependencies=[
+    Depends(get_current_user), Depends(check_job_credentials), Depends(generation_credentials),
+])
 @limiter.limit(settings.guest_solve_rate_limit, key_func=get_guest_rate_limit_key)
 @limiter.limit(settings.ip_solve_daily_rate_limit, key_func=get_rate_limit_key)
 @limiter.limit(settings.ip_solve_rate_limit, key_func=get_rate_limit_key)

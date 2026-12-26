@@ -165,6 +165,25 @@ def test_multi_provider_job(redis, monkeypatch, with_claude, capsys):
     assert all(key.encode() not in output for key in sent)
 
 
+def test_public_keyless_job_checks(redis, monkeypatch):
+    monkeypatch.setattr(main.settings, "byok_mode", True)
+    monkeypatch.setattr(main.settings, "app_env", "production")
+    monkeypatch.setattr(main.settings, "trusted_proxies", "10.0.0.0/8")
+    with TestClient(main.app, base_url="https://test", client=("10.0.0.4", 1234)) as client:
+        client.get("/ai-config")
+        body = {"problem": "sum"}
+        assert client.post("/solve/jobs", json=body).status_code == 403
+        headers = {"X-CSRF-Token": client.cookies["solvex_csrf"]}
+        for i in range(12):
+            headers["X-Forwarded-For"] = f"192.0.2.{i}, 203.0.113.9, 10.0.0.3"
+            response = client.post("/solve/jobs", json=body, headers=headers)
+            assert response.status_code == (401 if i < 10 else 429)
+            if i >= 10:
+                assert int(response.headers["Retry-After"]) > 0
+        headers["X-Forwarded-For"] = "203.0.113.10, 10.0.0.3"
+        assert client.post("/solve/jobs", json=body, headers=headers).status_code == 401
+
+
 def test_returning_guest_job_retry(redis, monkeypatch):
     calls = []
 
