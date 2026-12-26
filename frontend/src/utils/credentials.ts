@@ -36,6 +36,10 @@ export const credentials = (() => {
       if (keys.has('judge') && url !== '/explain') headers['X-Judge0-Key'] = keys.get('judge')
     },
     safe(text: string, headers?: Record<string, unknown>) {
+      // A diagnostic can echo multiple headers, including values already cleared.
+      if (/\b(?:x-llm-(?:[a-z]+-)?key|x-judge0-key|authorization|x-goog-api-key|x-api-key|x-csrf-token)\b/i.test(text)) {
+        return 'Request failed. Credential details were hidden.'
+      }
       const secrets = [...keys.values()]
       for (const name of keyHeaders) {
         const value = headers?.[name]

@@ -4,6 +4,8 @@ import { useSolve } from '@/hooks/useSolve'
 import { useSolveStore } from '@/store/useSolveStore'
 import { makeResult } from './fixtures'
 import { api } from '@/utils/api'
+import toast from 'react-hot-toast'
+import { credentials } from '@/utils/credentials'
 
 vi.mock('@/utils/api', () => ({
   api: {
@@ -24,6 +26,25 @@ describe('useSolve', () => {
     useSolveStore.getState().setError(null)
     useSolveStore.getState().setRateLimitInfo(null)
     vi.clearAllMocks()
+  })
+
+  it('keeps echoed credential headers out of errors and toasts', async () => {
+    const value = crypto.randomUUID()
+    const notify = vi.spyOn(toast, 'error')
+    try {
+      credentials.set('gemini', value)
+      vi.mocked(api.startSolveJob).mockRejectedValueOnce(new Error('X-LLM-Key: ' + value))
+      const { result } = renderHook(() => useSolve())
+      await act(async () => { await result.current.solve() })
+      expect(notify).toHaveBeenCalledOnce()
+      for (const text of [useSolveStore.getState().error, notify.mock.calls[0][0]]) {
+        expect(Boolean(text)).toBe(true)
+        expect(String(text).includes(value) || /x-llm-key/i.test(String(text))).toBe(false)
+      }
+    } finally {
+      notify.mockRestore()
+      credentials.clear()
+    }
   })
 
   it('opens the panel without submitting when a key is required', async () => {

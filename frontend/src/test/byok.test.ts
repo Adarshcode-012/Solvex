@@ -38,8 +38,9 @@ it('limits keys to generation POSTs and clears both keys', () => {
     expect(headers(path)['X-Judge0-Key']).toBe(path === '/explain' ? undefined : 'fake-test-judge')
     expect(headers(path, 'get')).toEqual({})
   }
-  for (const path of ['/brain/stats', '/usage', '/solve/jobs/1', '/health', '/brain/reset', 'https://elsewhere/solve']) {
+  for (const path of ['/brain', '/ai-config', '/brain/stats', '/usage', '/solve/jobs/1', '/health', '/brain/reset', 'https://elsewhere/solve']) {
     expect(headers(path)).toEqual({})
+    expect(headers(path, 'get')).toEqual({})
   }
   credentials.clear()
   expect(headers('/solve')).toEqual({})
@@ -78,4 +79,9 @@ it('reuses one submission UUID on a network retry for a returning guest', async 
   expect(ids).toHaveLength(2)
   expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/)
   expect(ids[0]).toBe(ids[1])
+  mock.post.mockResolvedValueOnce({ data: { job_id: '2' } })
+  await api.startSolveJob('one', 'python')
+  const next = mock.post.mock.calls[2][2].headers['Idempotency-Key']
+  expect(next).toMatch(/^[0-9a-f-]{36}$/)
+  expect(next).not.toBe(ids[0])
 })
