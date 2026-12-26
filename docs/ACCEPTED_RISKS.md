@@ -1,5 +1,9 @@
 # Accepted security risks
 
+## Local audit notes
+
+The local Git exclude for `SOLVEX_AUDIT.md` keeps private working notes out of release commits. The tracked-file audit still rejects this path.
+
 ## ChromaDB 1.5.9 advisories
 
 The earlier `pip-audit` report listed no fix version for these advisories. Recheck before release. SolveX uses
